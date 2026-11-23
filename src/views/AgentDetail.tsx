@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useGaps } from "@/stores/gaps";
 import type { Agent } from "@/types/domain";
 import { Button, EmptyState, StatusDot, Tabs } from "@/components/ui";
-import { PageBody } from "@/components/Shell";
+import { BackButton, PageBody } from "@/components/Shell";
 import { Icon } from "@/components/Icon";
 import { Chat } from "./agent/Chat";
 import { ConfigTab } from "./agent/ConfigTab";
@@ -61,9 +61,7 @@ export function AgentDetailView() {
       {/* Header */}
       <div className="border-b border-border bg-bg/85 px-6 backdrop-blur" data-tauri-drag-region>
         <div className="flex min-h-[56px] items-center gap-3 py-3">
-          <Link to="/agents" className="btn-ghost h-7 w-7 px-0" aria-label="Back to agents" title="Agents">
-            <Icon name="chevron" size={16} className="rotate-180" />
-          </Link>
+          <BackButton fallback="/agents" label="Agents" />
           <BotFace name={agent.name} size={34} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[15px] font-semibold tracking-tight">{agent.name}</h1>

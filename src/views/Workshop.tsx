@@ -89,7 +89,8 @@ function PackBuilder() {
         systemPrompt: a.systemPrompt,
       });
     }
-    navigate(`/gaps/${gap.id}`);
+    // The finished builder form isn't somewhere to come back to.
+    navigate(`/gaps/${gap.id}`, { replace: true });
   };
 
   return (

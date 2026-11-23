@@ -3,7 +3,7 @@ import { BotStack } from "@/components/BotFace";
 import { useGaps } from "@/stores/gaps";
 import { useChannelRuntime, channelKey } from "@/stores/channelRuntime";
 import { Button, EmptyState } from "@/components/ui";
-import { PageBody } from "@/components/Shell";
+import { BackButton, PageBody } from "@/components/Shell";
 import { Icon } from "@/components/Icon";
 import { Chat } from "./agent/Chat";
 
@@ -32,9 +32,7 @@ export function PackChatView() {
     <div className="flex h-screen flex-col">
       <div className="border-b border-border bg-bg/85 px-6 backdrop-blur" data-tauri-drag-region>
         <div className="flex min-h-[56px] items-center gap-3 py-3">
-          <Link to="/agents" className="btn-ghost h-7 w-7 px-0" aria-label="Back to agents" title="Agents">
-            <Icon name="chevron" size={16} className="rotate-180" />
-          </Link>
+          <BackButton fallback="/agents" label="Agents" />
           <BotStack agents={gap.agents} size={30} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[15px] font-semibold tracking-tight">{gap.name}</h1>

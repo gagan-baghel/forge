@@ -149,7 +149,8 @@ export function ArchitectView() {
       })),
     });
     const installed = importGap(gap);
-    navigate(`/gaps/${installed.id}`);
+    // Replace the design form: Back from the new pack goes to where you were before it.
+    navigate(`/gaps/${installed.id}`, { replace: true });
   };
 
   return (
