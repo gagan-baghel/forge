@@ -30,7 +30,7 @@ ${pack.knowledge?.length ? `<h2>Shared knowledge included</h2><ul>${pack.knowled
   await mkdir(new URL(`../docs${path}`, import.meta.url), {recursive:true});
   await writeFile(new URL(`../docs${path}index.html`, import.meta.url), page(pack.name,pack.description,path,body));
 }
-await writeFile(new URL('../docs/packs/index.html', import.meta.url),page('Ready-made AI agent teams','Find a team for writing, coding, research, studying or your next job. Install a pack in Forge and customize it for your work.','/packs/',`<div class="pack-grid">${packs.map(p=>`<article><h2><a href="/packs/${p.slug}/">${escape(p.name)}</a></h2><p>${escape(p.description)}</p><p>${p.agents.length} agents · ${escape(p.agents.map(a=>a.name).join(', '))}</p></article>`).join('')}</div>`));
+await writeFile(new URL('../docs/packs/index.html', import.meta.url),page('Ready-made AI agent teams','Find a team for writing, coding, research, studying or your next job. Install a pack in Forge and customize it for your work.','/packs/',`<div class="pack-grid">${packs.map(p=>`<article><h2><a href="/packs/${p.slug}/">${escape(p.name)}</a></h2><p>${escape(p.description)}</p><p>${p.agents.length} ${p.agents.length === 1 ? 'agent' : 'agents'} · ${escape(p.agents.map(a=>a.name).join(', '))}</p></article>`).join('')}</div>`));
 await writeFile(new URL('../docs/sitemap.xml',import.meta.url),`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map(p=>`<url><loc>${origin}${p}</loc></url>`).join('')}</urlset>\n`);
 await writeFile(new URL('../docs/robots.txt',import.meta.url),`User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 for (const path of paths) {
