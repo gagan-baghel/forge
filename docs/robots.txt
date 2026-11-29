@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://docs-eta-sooty.vercel.app/sitemap.xml

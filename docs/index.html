@@ -3,11 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forge — a local-first workspace for AI agents</title>
-<meta name="description" content="Build, run and share AI agents on your own Mac. Runs on your Claude Code subscription. No account, no cloud, no telemetry. Free download.">
+<title>Forge — AI agent teams for writing, coding and research</title>
+<meta name="description" content="Chat with AI agent teams on your Mac. Explore ready-made packs for writing, coding and research, with shared knowledge and Telegram or Discord access.">
 <meta property="og:title" content="Forge — your agents, your machine">
-<meta property="og:description" content="A desktop workspace for building, running and sharing AI agents. Everything stays on your Mac.">
+<meta property="og:description" content="Chat with an agent or a whole team. Build and share packs for writing, coding and research on macOS.">
 <meta property="og:type" content="website">
+<link rel="canonical" href="https://docs-eta-sooty.vercel.app/">
+<meta property="og:url" content="https://docs-eta-sooty.vercel.app/">
+<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://docs-eta-sooty.vercel.app/forge-icon.png">
+<meta property="og:image:alt" content="Forge app icon">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Forge", "url": "https://docs-eta-sooty.vercel.app/", "applicationCategory": "ProductivityApplication", "operatingSystem": "macOS 10.15 or later", "downloadUrl": "https://github.com/gagan-baghel/forge/releases/latest", "description": "A desktop workspace for AI agent teams, pack chat, knowledge, memory and remote access."}</script>
 <meta name="theme-color" content="#11100e">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5.5' fill='%231c1a17'/%3E%3Cpath d='M4.3 9.58 8.26 8.7h9.9v2.53h-3.08l-1.32 1.43v1.76l2.2 1.54v1.76H7.6v-1.76l2.2-1.54v-1.76l-1.32-1.21L4.3 10.13z' fill='%23ece7de'/%3E%3Crect x='16.4' y='4.5' width='2.4' height='2.4' rx='.3' fill='%23e86a30'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +43,7 @@
   <div class="wrap">
     <a class="brand" href="#top" aria-label="Forge home"><svg width="24" height="24"><use href="#mark"/></svg>Forge</a>
     <nav class="nav-links" aria-label="Sections">
-      <a href="#features">Features</a>
+      <a href="/packs/">Packs</a><a href="#features">Features</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
     </nav>
@@ -55,7 +61,7 @@
     <div class="wrap hero-copy">
       <a class="eyebrow" href="https://github.com/gagan-baghel/forge/releases/latest"><b>●</b> <span data-version-label>Forge 1.0</span> — redesigned, with in-app updates</a>
       <h1>Your agents.<br>Your machine.<br><span class="dim">No middleman.</span></h1>
-      <p class="lede">Forge is a desktop workspace for building, running and sharing AI agents. It runs on the Claude Code subscription you already have, and everything — chats, keys, documents, memory — stays on your Mac.</p>
+      <p class="lede">Chat with a whole team or one agent. Forge brings ready-made packs for writing, coding and research to your Mac, with shared knowledge, memory and access from Telegram or Discord.</p>
       <div class="cta">
         <a class="btn btn-lg btn-primary" href="https://github.com/gagan-baghel/forge/releases/latest" data-download><svg width="17" height="17"><use href="#apple"/></svg>Download for macOS</a>
         <a class="btn btn-lg" href="https://github.com/gagan-baghel/forge"><svg width="17" height="17"><use href="#gh"/></svg>View the source</a>
@@ -111,7 +117,7 @@
                   <div><span class="label">Agents</span><div class="n">4</div><small>in 3 packs</small></div>
                   <div><span class="label">On your phone</span><div class="n">1</div><small class="warn">1 waiting for you</small></div>
                   <div><span class="label">Runs · 24h</span><div class="n">42</div><small>no failures</small></div>
-                  <div><span class="label">Spend · month</span><div class="n">$0.00</div><small>on subscription</small></div>
+                  <div><span class="label">Spend · month</span><div class="n">Claude Code</div><small>on subscription</small></div>
                 </div>
                 <div class="cols">
                   <div>
@@ -154,8 +160,8 @@
         <div class="cloud">Claude</div>
       </div>
       <span class="label">01 · Local</span>
-      <h3>Nothing leaves your Mac</h3>
-      <p>Agents, chats, keys, documents and memory live on this device. No account, no hosted backend, no telemetry.</p>
+      <h3>Your workspace lives on your Mac</h3>
+      <p>Agents, chats, keys, documents and memory are stored on this device. Prompts and relevant context are sent to your model provider; connected tools use their own services.</p>
     </div>
     <div>
       <div class="fig fig-gauge" aria-hidden="true">
@@ -166,11 +172,11 @@
           <line class="needle" x1="80" y1="84" x2="80" y2="26" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round"/>
           <circle cx="80" cy="84" r="3.5" fill="var(--ink)"/>
         </svg>
-        <div class="gauge-read"><b class="mono">$0.00</b><small>metered this month</small></div>
+        <div class="gauge-read"><b class="mono">Claude Code</b><small>connected on your Mac</small></div>
       </div>
-      <span class="label">02 · Free to run</span>
-      <h3>Costs you nothing extra</h3>
-      <p>Forge drives the Claude Code already on your machine, on the subscription you pay for anyway. Prefer an API key? That works too.</p>
+      <span class="label">02 · Connected</span>
+      <h3>Use your existing runtime</h3>
+      <p>Connect Claude Code on your machine or configure your provider API key in Settings. Choose the runtime that fits your workflow.</p>
     </div>
     <div>
       <div class="fig fig-pack" aria-hidden="true">
@@ -183,6 +189,8 @@
       <p>A pack bundles agents with their skills, knowledge and setup into one <b class="ext">.gap</b> file. Send it; they install it.</p>
     </div>
   </div>
+
+  <section class="rule"><div class="wrap"><span class="label">Ready-made teams</span><h2>Start with a pack built for your task.</h2><p class="sub">Content Studio researches and edits. Dev Crew plans, implements and reviews code. Study Room helps you learn and practice.</p><a class="btn" href="/packs/">Explore agent packs</a><p>Chat with the pack for coordinated work, or open an individual agent directly. Pack activity groups the participating agents under one run.</p></div></section>
 
   <!-- ============================ Features ============================ -->
   <section id="features" class="rule">
@@ -235,7 +243,7 @@
         <div class="copy">
           <span class="label">Remote</span>
           <h3>Message your Mac from your phone.</h3>
-          <p>Connect an agent to a Telegram or Discord bot, pair your phone with a one-time code, and ask for things from anywhere. Anything that touches the machine asks your phone first.</p>
+          <p>Connect a pack or an agent to a Telegram or Discord bot, pair your phone with a one-time code, and ask for things from anywhere. Anything that touches the machine asks your phone first.</p>
           <ul>
             <li>Only paired phones get answers; everyone else is logged and refused</li>
             <li>Approve once, allow for 15 minutes, or <span class="mono">/lock</span> it all down</li>
@@ -292,7 +300,7 @@
           <span class="label">Activity</span>
           <h4>Every run counted</h4>
           <div class="bars" aria-hidden="true"></div>
-          <div class="act-read mono"><b>$0.00</b> · 1.2M tokens · 0 failed</div>
+          <div class="act-read mono"><b>Claude Code</b> · 1.2M tokens · 0 failed</div>
         </div>
         <div class="tile t-pack">
           <span class="label">Packs</span>
@@ -312,11 +320,11 @@
       <p class="sub">You don't need Node, Rust, a package manager, or any idea what those are.</p>
       <div class="install reveal">
         <div class="rail" aria-hidden="true"><i></i></div>
-        <div><span class="num"><em></em>01</span><h3>Download</h3><p>One universal build for Intel and Apple Silicon Macs.</p><div class="art mono" aria-hidden="true">Forge_universal.dmg <span>· 18 MB</span></div></div>
+        <div><span class="num"><em></em>01</span><h3>Download</h3><p>One universal build for Intel and Apple Silicon Macs.</p><div class="art mono" aria-hidden="true">Forge_universal.dmg <span>· universal</span></div></div>
         <div><span class="num"><em></em>02</span><h3>Drag to Applications</h3><p>The usual Mac install: open the disk image, drag Forge across.</p><div class="art mono" aria-hidden="true">Forge.app <span>→</span> /Applications</div></div>
         <div><span class="num"><em></em>03</span><h3>Open and pick a runtime</h3><p>Point Forge at Claude Code, or paste an API key. That's the whole setup.</p><div class="art mono" aria-hidden="true"><b>● Claude Code</b> <span>· API key</span></div></div>
       </div>
-      <p class="firstrun reveal"><b>First launch only:</b> macOS will say <i>“Forge” Not Opened</i>, because Forge isn't signed with a paid Apple developer certificate yet. Click <b>Done</b>, open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. You're asked once; updates install without it.</p>
+      <p class="firstrun reveal"><b>First launch only:</b> macOS will say <i>“Forge” Not Opened</i>, because Forge isn't signed with a Apple Developer ID certificate yet. Click <b>Done</b>, open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. You're asked once; updates install without it.</p>
       <div class="after reveal">
         <p><b>After that, it updates itself.</b> When a new version is out, an Update button appears in the sidebar — one click installs it and restarts.</p>
         <a class="btn btn-primary" href="https://github.com/gagan-baghel/forge/releases/latest" data-download><svg width="16" height="16"><use href="#apple"/></svg>Download for macOS</a>
@@ -333,20 +341,20 @@
         <details>
           <summary>macOS says Forge is damaged. Is it?</summary>
           <div class="a">
-            <p>No. You may see <i>"Forge is damaged and can't be opened"</i> or <i>"Apple cannot check it for malicious software."</i> macOS says that about any app whose developer hasn't paid Apple's yearly signing fee — it's about the paperwork, not the app.</p>
+            <p>No. You may see <i>"Forge is damaged and can't be opened"</i> or <i>"Apple cannot check it for malicious software."</i> Forge is not notarized with an Apple Developer ID. A warning alone does not establish whether a download is safe; use the official GitHub release and check that it is the file you intended to open.</p>
             <p>To get past it once: open Forge and let it be blocked, then go to <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>. You won't be asked again — and updates install without it.</p>
           </div>
         </details>
         <details>
           <summary>Does my data go anywhere?</summary>
           <div class="a">
-            <p>Your agents, chats, keys, documents and memory stay on your Mac. There's no account and no Forge server to send them to.</p>
-            <p>Three things use the network, because of what they are: the conversation with Claude itself, a one-time ~33 MB download of the local search model, and a check for new Forge versions on GitHub. Offline, search falls back to keyword matching.</p>
+            <p>Your workspace is stored on your Mac. There is no Forge account or Forge-hosted backend; using AI and connected services still sends the necessary data to those providers.</p>
+            <p>Network use includes model requests and relevant context, connected tools, remote messaging, the search-model download and update checks. Local search falls back to keyword matching when its model is unavailable.</p>
           </div>
         </details>
         <details>
-          <summary>What does it cost?</summary>
-          <div class="a"><p>Forge is free. Pointed at Claude Code, it runs on the subscription you already have and meters nothing. With an API key you pay Anthropic directly for tokens — Forge shows the running total either way.</p></div>
+          <summary>What do I need to run it?</summary>
+          <div class="a"><p>A Mac and access to a supported Claude runtime. Connect Claude Code or configure an API key in Settings. Your provider’s usage limits still apply. Keep Forge running on your Mac to receive remote messages or run schedules.</p></div>
         </details>
         <details>
           <summary>How do updates work?</summary>

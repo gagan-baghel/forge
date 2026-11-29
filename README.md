@@ -1,6 +1,10 @@
 # Forge
 
-A local-first desktop workspace for building, running and sharing AI agents.
+AI agent teams for writing, coding and research, in a local-first macOS app.
+
+[Download Forge](https://github.com/gagan-baghel/forge/releases/latest) · [Website](https://docs-eta-sooty.vercel.app/) · [Explore ready-made packs](https://docs-eta-sooty.vercel.app/packs/)
+
+Chat with a whole pack to coordinate agents, or open an agent for a direct conversation. Start with **Content Studio**, **Dev Crew**, **Data Lab** or **Study Room**, then customize their skills and knowledge. Connect Telegram or Discord to reach a pack from your phone while Forge is running.
 
 Forge organizes everything around one concept: the **GAP — Global Agent Pack**.
 A GAP is a self-contained, shareable bundle of one or more agents together with
@@ -11,12 +15,12 @@ round-trips to a single `.gap` file.
 ## Why Forge
 
 - **Local-first.** Your GAPs, chats and keys live on your machine. No account,
-  no hosted backend, no cloud. Chat goes straight from the app to Claude —
+  no Forge-hosted backend. Prompts and relevant context go to Claude —
   via your API key, or via your local Claude Code subscription. Credentials stay
   on the device and are stripped out of exported backups.
 - **In-built bridge.** The Claude Code runtime is compiled into the app's Rust
   shell — it detects the local CLI automatically and installs it for you from
-  Settings if it's missing. $0 API cost.
+  Settings if it's missing. Your runtime provider’s usage limits apply.
 - **GAP-native.** Agents are never loose — they live inside a GAP you can
   export, version and share.
 - **Real desktop app.** Built on Tauri 2 (Rust + a web UI), so it's small, fast
@@ -50,7 +54,9 @@ hand, and every later version arrives in-app.
 ### Website
 
 The project site is the static page in `docs/`: what Forge is, and a
-download button pointing at the latest release. `vercel.json` tells Vercel
+download button pointing at the latest release. Pack discovery pages are generated
+from the app catalog with Node 24: `node scripts/build-discovery.mjs`. Run this
+after catalog changes and commit the generated `docs/packs/`, sitemap and robots file. `vercel.json` tells Vercel
 to publish just that folder. Forge itself is a desktop app; it is never
 deployed to the web (`pnpm dev` runs it in a browser for development only).
 
