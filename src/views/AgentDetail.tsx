@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { useGaps } from "@/stores/gaps";
 import type { Agent } from "@/types/domain";
 import { Button, EmptyState, Spinner, Tabs } from "@/components/ui";
-import { PageBody } from "@/components/Shell";
+import { BackButton, PageBody } from "@/components/Shell";
 import { Icon } from "@/components/Icon";
 import { isRestricted } from "@/lib/agentPermissions";
 import { Chat } from "./agent/Chat";
@@ -60,14 +60,7 @@ export function AgentDetailView() {
     <div className="flex h-screen flex-col">
       <div className="border-b border-border bg-bg px-5 lg:px-7" data-tauri-drag-region>
         <div className="flex min-h-[80px] items-center gap-3 py-3">
-          <Link
-            to={fromGroup ?? "/agents"}
-            className="btn-ghost h-9 w-9 px-0"
-            aria-label={fromGroup ? "Back to group chat" : "Back to chats"}
-            title={fromGroup ? `Back to ${gap.name}` : "Back to chats"}
-          >
-            <Icon name="chevron" size={18} className="rotate-180" />
-          </Link>
+          <BackButton fallback={fromGroup ?? "/agents"} label={fromGroup ? gap.name : "Chats"} />
           <BotFace name={agent.name} size={38} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-base font-semibold">{agent.name}</h1>

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
+import { useBack } from "@/hooks/useBack";
 import clsx from "clsx";
 import { Icon } from "./Icon";
 import { SaveWarning } from "./SaveWarning";
@@ -208,8 +209,8 @@ export function PageHeader({
   actions?: ReactNode;
   /** Sibling pages, from `TABS`; rendered as a tab row under the title. */
   tabs?: { label: string; to: string }[];
-  /** Where "up" is from a detail page. Explicit, never history: a page opened
-   *  from search or a fresh window has no history to go back to. */
+  /** Back to the previous screen; `to` and `label` are the parent, used only
+   *  when the page was opened fresh and there is nothing to go back to. */
   back?: { to: string; label: string };
 }) {
   return (
@@ -252,13 +253,29 @@ export function PageHeader({
   );
 }
 
-/** "← Packs": the way up from a detail page. */
+/** "← Back": the previous screen, or "← Packs" (the parent) when there isn't one. */
 export function BackLink({ to, label }: { to: string; label: string }) {
+  const { back, hasHistory } = useBack(to);
   return (
-    <Link to={to} className="group mb-0.5 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
+    <button onClick={back} className="group mb-0.5 inline-flex items-center gap-1 text-xs text-ink-3 hover:text-ink">
       <Icon name="chevron" size={12} className="rotate-180 transition-transform group-hover:-translate-x-0.5" />
-      {label}
-    </Link>
+      {hasHistory ? "Back" : label}
+    </button>
+  );
+}
+
+/** The icon-only back arrow in full-height page headers (agent, pack chat). */
+export function BackButton({ fallback, label }: { fallback: string; label: string }) {
+  const { back, hasHistory } = useBack(fallback);
+  return (
+    <button
+      onClick={back}
+      className="btn-ghost h-7 w-7 px-0"
+      aria-label={hasHistory ? "Back" : `Back to ${label}`}
+      title={hasHistory ? "Back" : label}
+    >
+      <Icon name="chevron" size={16} className="rotate-180" />
+    </button>
   );
 }
 

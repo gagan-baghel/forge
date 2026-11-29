@@ -106,7 +106,8 @@ export function AdvancedSection({ gap }: { gap: Gap }) {
                 })
               ) {
                 deleteGap(gap.id);
-                navigate("/workshop");
+                // The pack is gone: replace its page, so Back can't return to "Pack not found".
+                navigate("/gaps", { replace: true });
               }
             }}
           >

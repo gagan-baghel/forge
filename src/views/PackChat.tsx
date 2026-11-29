@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { BotFace, BotStack } from "@/components/BotFace";
 import { useGaps } from "@/stores/gaps";
 import { Button, EmptyState } from "@/components/ui";
-import { PageBody } from "@/components/Shell";
+import { BackButton, PageBody } from "@/components/Shell";
 import { Icon } from "@/components/Icon";
 import { Chat } from "./agent/Chat";
 
@@ -35,9 +35,7 @@ export function PackChatView() {
     <div className="flex h-screen flex-col">
       <div className="border-b border-border bg-bg/85 px-6 backdrop-blur" data-tauri-drag-region>
         <div className="flex min-h-[80px] items-center gap-3 py-3">
-          <Link to="/agents" className="btn-ghost h-7 w-7 px-0" aria-label="Back to chats">
-            <Icon name="chevron" size={16} className="rotate-180" />
-          </Link>
+          <BackButton fallback="/agents" label="Chats" />
           <span className="hidden sm:inline-flex">
             <BotStack agents={gap.agents} size={30} />
           </span>
