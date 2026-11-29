@@ -73,11 +73,14 @@ export async function handleInbound(msg: InboundMessage): Promise<void> {
     token,
     chatId: msg.chat_id,
     key: msg.channel_id,
+    senderId: msg.sender_id,
     remote: !!channel.remoteControl,
   };
   const text = msg.text.trim();
 
-  if (!(channel.owners ?? []).some((o) => o.id === msg.sender_id)) {
+  const mentionOnly = channel.kind === "discord" && channel.config?.trigger === "mention" && !msg.mentioned;
+  if (!(channel.owners ?? []).some((o) => o.id === msg.sender_id && o.chatId === msg.chat_id)) {
+    if (mentionOnly && !/^\/pair\b/i.test(text)) return;
     handleStranger(host, channel, ref, msg, text);
     return;
   }
@@ -90,11 +93,12 @@ export async function handleInbound(msg: InboundMessage): Promise<void> {
 
   if (typedAnswer(ref, text)) return;
 
-  rt().log(ref.key, "in", `${msg.from}: ${text.slice(0, LOG_PREVIEW_CHARS) || `${msg.files.length} file(s)`}`);
   const command = commandFor(text);
   if (command) {
     await command({ host, channel, ref, msg, chatKey: chatKeyOf(ref) });
     return;
   }
+  if (mentionOnly) return;
+  rt().log(ref.key, "in", `${msg.from}: ${text.slice(0, LOG_PREVIEW_CHARS) || `${msg.files.length} file(s)`}`);
   enqueue(host, ref, msg);
 }

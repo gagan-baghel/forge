@@ -1,116 +1,58 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { PageBody, PageHeader } from "@/components/Shell";
 import { TABS } from "@/components/navTabs";
-import { Avatar, Button, EmptyState } from "@/components/ui";
+import { Button, Card, EmptyState, Field } from "@/components/ui";
 import { Icon } from "@/components/Icon";
-import { useMemory, type MemoryNote, type MemoryOwner } from "@/stores/memory";
+import { useMemory } from "@/stores/memory";
 import { useGaps } from "@/stores/gaps";
-import { relativeTime } from "@/lib/format";
 import { useDialog } from "@/hooks/useDialog";
 import { AddMemoryButton } from "@/components/AddKnowledge";
-import { OwnerBlock } from "./knowledge/OwnerBlock";
 
-/** One owner's memories: a pack's shared pool or one agent's own. */
-interface Pool {
-  key: string;
-  owner: MemoryOwner;
-  label: string;
-  /** Where the owner is edited. */
-  href: string;
-  shared: boolean;
-  notes: MemoryNote[];
-}
-
-interface PackGroup {
-  key: string;
-  name: string;
-  color?: string;
-  pools: Pool[];
-}
-
-/**
- * Memory — every fact agents keep, by pack: what the pack shares with all its
- * agents, then what each agent keeps to itself. Facts waiting for approval
- * are listed first, since they need a decision.
- */
 export function MemoryView() {
   const { confirm } = useDialog();
-  const notes = useMemory((s) => s.notes);
-  const { remove, approve, reject, clearAgent, clearPack } = useMemory.getState();
-  const gaps = useGaps((s) => s.gaps);
+  const notes = useMemory((state) => state.notes);
+  const { remove, approve, reject } = useMemory.getState();
+  const gaps = useGaps((state) => state.gaps);
   const [query, setQuery] = useState("");
-
-  const groups = useMemo<PackGroup[]>(() => {
-    const out: PackGroup[] = [];
-    const byKey = new Map<string, Pool>();
-    for (const gap of gaps) {
-      const pools: Pool[] = [
-        {
-          key: `pack:${gap.id}`,
-          owner: { gapId: gap.id },
-          label: "Shared with the whole pack",
-          href: `/gaps/${gap.id}?section=knowledge`,
-          shared: true,
-          notes: [],
-        },
-        ...gap.agents.map((a) => ({
-          key: a.id,
-          owner: { agentId: a.id },
-          label: `${a.name} only`,
-          href: `/agents/${a.id}`,
-          shared: false,
-          notes: [],
-        })),
-      ];
-      pools.forEach((p) => byKey.set(p.key, p));
-      out.push({ key: gap.id, name: gap.name, color: gap.color, pools });
-    }
-    const q = query.toLowerCase().trim();
-    for (const n of notes) {
-      if (q && !n.text.toLowerCase().includes(q)) continue;
-      const key = n.agentId || `pack:${n.gapId}`;
-      let pool = byKey.get(key);
-      if (!pool) {
-        // Orphaned owner (agent or pack deleted) — still shown so it can be cleaned up.
-        pool = {
-          key,
-          owner: n.agentId ? { agentId: n.agentId } : { gapId: n.gapId ?? "" },
-          label: "Removed owner",
-          href: "/memory",
-          shared: !n.agentId,
-          notes: [],
-        };
-        byKey.set(key, pool);
-        out.push({ key: `orphan:${key}`, name: "Removed", pools: [pool] });
-      }
-      pool.notes.push(n);
-    }
-    return out;
-  }, [notes, gaps, query]);
-
-  const total = notes.length;
-  const allPools = groups.flatMap((g) => g.pools.map((p) => ({ ...p, pack: g.name })));
-  const pending = allPools.flatMap((p) =>
-    p.notes.filter((n) => n.status === "pending").map((n) => ({ n, where: `${p.pack} · ${p.label}` })),
+  const [audience, setAudience] = useState("");
+  const audiences = new Map<string, { label: string; path?: string }>(
+    gaps.flatMap((gap) => [
+      [`team:${gap.id}`, { label: `Everyone in ${gap.name}`, path: `/gaps/${gap.id}?section=knowledge` }] as const,
+      ...gap.agents.map(
+        (agent) =>
+          [
+            `assistant:${agent.id}`,
+            { label: `${agent.name} only`, path: `/agents/${agent.id}?tab=knowledge` },
+          ] as const,
+      ),
+    ]),
   );
-  const visible = groups
-    .map((g) => ({
-      ...g,
-      pools: g.pools
-        .map((p) => ({ ...p, notes: p.notes.filter((n) => n.status !== "pending") }))
-        .filter((p) => p.notes.length > 0),
-    }))
-    .filter((g) => g.pools.length > 0);
+  const rows = notes.map((note) => {
+    const key = note.agentId ? `assistant:${note.agentId}` : `team:${note.gapId}`;
+    return { note, key, owner: audiences.get(key) ?? { label: "Assistant or team removed" } };
+  });
+  const options = [...new Map(rows.map(({ key, owner }) => [key, owner])).entries()];
+  const selected = options.find(([key]) => key === audience);
+  const bulkOwner = selected ?? (options.length === 1 ? options[0] : undefined);
+  const term = query.trim().toLowerCase();
+  const visible = rows.filter(
+    ({ note, key, owner }) =>
+      (!selected || key === audience) && `${note.text} ${owner.label}`.toLowerCase().includes(term),
+  );
+  const pending = visible.filter(({ note }) => note.status === "pending");
+  const saved = visible.filter(({ note }) => note.status !== "pending");
 
-  const forgetAll = async (pool: Pool, pack: string) => {
-    const ok = await confirm({
-      title: `Forget everything in ${pack} · ${pool.label}?`,
-      body: `All ${pool.notes.length} memories are deleted. This can't be undone.`,
-      confirmLabel: "Forget all",
-    });
-    if (!ok) return;
-    if ("gapId" in pool.owner) clearPack(pool.owner.gapId);
-    else clearAgent(pool.owner.agentId);
+  const forget = async (ids: string[]) => {
+    if (
+      await confirm({
+        title: ids.length === 1 ? "Forget this memory?" : `Forget these ${ids.length} memories?`,
+        body: "They will be removed from this device.",
+        confirmLabel: "Forget",
+      })
+    ) {
+      for (const id of ids) remove(id);
+    }
   };
 
   return (
@@ -118,124 +60,130 @@ export function MemoryView() {
       <PageHeader
         title="Knowledge"
         tabs={TABS.knowledge}
-        subtitle="Facts your agents keep across conversations"
-        actions={
-          <>
-            {total > 0 && <span className="num text-xs text-ink-3">{total} saved</span>}
-            <AddMemoryButton />
-          </>
-        }
+        subtitle="Notes your assistants can use in future chats."
+        actions={<AddMemoryButton />}
       />
-
-      <PageBody className="max-w-3xl space-y-8">
-        {total > 0 && (
-          <div className="relative">
-            <Icon name="search" size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
-            <input
-              className="input h-9 pl-8"
-              placeholder="Search memories…"
-              aria-label="Search memories"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-        )}
-
-        {total === 0 ? (
+      <PageBody className="max-w-3xl space-y-5">
+        {!rows.length ? (
           <EmptyState
             icon="memory"
             title="Nothing remembered yet"
-            body="Write down what to keep in mind — your preferences, names, decisions — for a whole pack (every agent in it sees it) or for one agent. Agents with the Memory skill also save facts themselves: in a pack chat to the pack, in a chat with one agent to that agent."
-            action={<AddMemoryButton label="Add your first memory" />}
+            body="Save a preference, decision, or detail for one assistant or a team."
           />
         ) : (
           <>
+            <div className="grid items-end gap-3 sm:grid-cols-2">
+              <div className="relative">
+                <Icon
+                  name="search"
+                  size={15}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+                />
+                <input
+                  className="input pl-9"
+                  placeholder="Search memories"
+                  aria-label="Search memories"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              {options.length > 1 && (
+                <Field label="Who can use it?">
+                  <select
+                    className="input"
+                    value={selected ? audience : ""}
+                    onChange={(event) => setAudience(event.target.value)}
+                  >
+                    <option value="">All assistants and teams</option>
+                    {options.map(([key, owner]) => (
+                      <option key={key} value={key}>
+                        {owner.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </div>
             {pending.length > 0 && (
-              <section>
-                <h2 className="mb-2 flex items-baseline justify-between border-b border-border pb-2 text-[13.5px] font-semibold">
-                  Waiting for your OK
-                  <span className="num text-[11px] font-normal text-warn">{pending.length}</span>
-                </h2>
-                <ul className="divide-y divide-border">
-                  {pending.map(({ n, where }) => (
-                    <li key={n.id} className="flex items-start gap-3 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[13.5px] text-ink">{n.text}</div>
-                        <div className="font-mono text-[10.5px] text-ink-3">
-                          {where}
-                          {n.proposedBy ? ` · proposed by ${n.proposedBy}` : ""} · {relativeTime(n.createdAt)}
+              <section aria-label="Memories to review">
+                <h2 className="mb-2 text-sm font-semibold">Waiting for your OK</h2>
+                <Card className="p-0">
+                  <ul className="divide-y divide-border">
+                    {pending.map(({ note, owner }) => (
+                      <li key={note.id} className="flex flex-wrap items-start gap-3 px-4 py-3">
+                        <div className="min-w-0 flex-1 basis-44">
+                          <p className="whitespace-pre-wrap break-words text-sm">{note.text}</p>
+                          <p className="mt-1 text-xs text-ink-3">
+                            {owner.label}
+                            {note.proposedBy ? ` · Suggested by ${note.proposedBy}` : ""}
+                          </p>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 gap-1.5">
-                        <Button variant="ghost" className="h-7 px-2 text-xs" onClick={() => reject(n.id)}>
-                          Discard
-                        </Button>
-                        <Button
-                          variant="primary"
-                          icon="check"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => approve(n.id)}
-                        >
-                          Keep
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                        <div className="ml-auto flex gap-2">
+                          <Button variant="ghost" onClick={() => reject(note.id)}>
+                            Discard
+                          </Button>
+                          <Button variant="primary" onClick={() => approve(note.id)}>
+                            Keep
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
               </section>
             )}
-
-            {visible.length === 0 && query && (
-              <p className="py-6 text-[13px] text-ink-3">No memories match “{query}”.</p>
-            )}
-
-            {visible.map((group) => (
-              <section key={group.key}>
-                <div className="mb-2 flex items-center gap-3 border-b border-border pb-2">
-                  <Avatar name={group.name} tint={group.color} size={24} />
-                  <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">{group.name}</span>
-                </div>
-                <div className="space-y-4">
-                  {group.pools.map((pool) => (
-                    <OwnerBlock
-                      key={pool.key}
-                      label={pool.label}
-                      href={pool.href}
-                      shared={pool.shared}
-                      action={
-                        <>
-                          <span className="num text-[11px] text-ink-3">{pool.notes.length}</span>
-                          <button
-                            className="text-[11px] text-ink-3 hover:text-danger"
-                            onClick={() => forgetAll(pool, group.name)}
-                          >
-                            Forget all
-                          </button>
-                        </>
+            {saved.length > 0 && (
+              <section aria-label="Saved memories">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">Saved memories</h2>
+                  {bulkOwner && (
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        void forget(
+                          rows
+                            .filter((item) => item.key === bulkOwner[0] && item.note.status !== "pending")
+                            .map(({ note }) => note.id),
+                        )
                       }
                     >
-                      <ul className="divide-y divide-border">
-                        {pool.notes.map((n) => (
-                          <li key={n.id} className="group flex items-start gap-3 py-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[13.5px] text-ink">{n.text}</div>
-                              <div className="font-mono text-[10.5px] text-ink-3">{relativeTime(n.createdAt)}</div>
-                            </div>
-                            <button
-                              className="btn-ghost h-6 px-1 text-ink-3 opacity-0 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
-                              aria-label="Forget memory"
-                              onClick={() => remove(n.id)}
-                            >
-                              <Icon name="x" size={13} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </OwnerBlock>
-                  ))}
+                      Forget all saved here
+                    </Button>
+                  )}
                 </div>
+                <Card className="p-0">
+                  <ul className="divide-y divide-border">
+                    {saved.map(({ note, owner }) => (
+                      <li key={note.id} className="flex flex-wrap items-start gap-3 px-4 py-3">
+                        <div className="min-w-0 flex-1 basis-44">
+                          <p className="whitespace-pre-wrap break-words text-sm">{note.text}</p>
+                          {owner.path ? (
+                            <Link
+                              to={owner.path}
+                              className="mt-1 inline-block text-xs text-ink-3 hover:text-brand hover:underline"
+                            >
+                              {owner.label}
+                            </Link>
+                          ) : (
+                            <p className="mt-1 text-xs text-ink-3">{owner.label}</p>
+                          )}
+                        </div>
+                        <Button variant="ghost" className="ml-auto" onClick={() => void forget([note.id])}>
+                          Forget
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
               </section>
-            ))}
+            )}
+            {!visible.length && (
+              <EmptyState
+                icon="search"
+                title="No matching memories"
+                body="Try another word or choose a different audience."
+              />
+            )}
           </>
         )}
       </PageBody>

@@ -12,6 +12,7 @@ export interface InboundMessage {
   from: string;
   text: string;
   kind: "message" | "callback";
+  mentioned?: boolean;
   files: { file_ref: string; name: string }[];
 }
 

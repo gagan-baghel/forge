@@ -16,6 +16,7 @@ export async function httpFetch(opts: {
   url: string;
   headers?: Record<string, string>;
   body?: string;
+  followRedirects?: boolean;
 }): Promise<HttpResult> {
   const method = opts.method ?? "GET";
   if (isDesktop()) {
@@ -24,9 +25,15 @@ export async function httpFetch(opts: {
       url: opts.url,
       headers: opts.headers ?? {},
       body: opts.body ?? null,
+      ...(opts.followRedirects === false ? { followRedirects: false } : {}),
     });
   }
-  const res = await fetch(opts.url, { method, headers: opts.headers, body: opts.body });
+  const res = await fetch(opts.url, {
+    method,
+    headers: opts.headers,
+    body: opts.body,
+    ...(opts.followRedirects === false ? { redirect: "error" } : {}),
+  });
   const text = await res.text();
   return { status: res.status, ok: res.ok, body: text };
 }

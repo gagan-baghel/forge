@@ -17,16 +17,16 @@ export function useChat(target: ChatTarget, conversationId: string) {
 
   const send = useCallback(
     /** `into` overrides the conversation: the chat creates its first one on the first send. */
-    async (text: string, into = conversationId) => {
+    async (text: string, into = conversationId, collaborate = false, retryMessageId?: string) => {
       const trimmed = text.trim();
-      if (!trimmed || streaming) return;
+      if (!trimmed || abortRef.current) return;
 
       setStreaming(true);
       const controller = new AbortController();
       abortRef.current = controller;
-      const opts = { trigger: "chat" as const, signal: controller.signal };
+      const opts = { trigger: "chat" as const, signal: controller.signal, retryMessageId };
       try {
-        if (gap) await runPackTurn(gap, into, trimmed, opts);
+        if (gap) await runPackTurn(gap, into, trimmed, { ...opts, collaborate });
         else await runConversationTurn(agent, into, trimmed, opts);
       } catch {
         // The turn engine recorded the failure on the message and the run.
@@ -35,7 +35,7 @@ export function useChat(target: ChatTarget, conversationId: string) {
         abortRef.current = null;
       }
     },
-    [agent, gap, conversationId, streaming],
+    [agent, gap, conversationId],
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);

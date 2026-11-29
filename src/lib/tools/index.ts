@@ -22,11 +22,14 @@ import { errorMessage } from "../runError";
 import { httpTool, jsTool } from "./web";
 import { fileTools } from "./files";
 import { rememberTool } from "./memory";
+import { scheduleTool } from "./schedules";
 import { computerTools } from "./computer";
 import { connectorTools } from "./connectors";
 import { UNTRUSTED_OUTPUT, fenceUntrusted, shellOutputHasContent } from "./untrusted";
 import type { ClientTool, Executor, ToolContext, ToolInput, ToolOutput } from "./types";
 import { logger } from "../log";
+import { isRestricted } from "../agentPermissions";
+import { scopedGitHubTools } from "./githubScoped";
 
 export type { ClientTool, Executor, ToolContext, ToolImage, ToolInput, ToolOutput } from "./types";
 export { outputText } from "./types";
@@ -39,6 +42,7 @@ const SKILL_TOOLS: Partial<Record<Skill["kind"], ClientTool[]>> = {
   code: [jsTool],
   files: fileTools,
   memory: [rememberTool],
+  schedules: [scheduleTool],
   computer: computerTools,
 };
 
@@ -79,6 +83,10 @@ function serverTools(agent: Agent, enabled: Set<Skill["kind"]>): AnyTool[] {
 
 /** Build the tool set for an agent from its enabled skills + connectors. */
 export function buildTools(agent: Agent): AssembledTools {
+  if (isRestricted(agent)) {
+    const tools = scopedGitHubTools(agent.id);
+    return { defs: tools.map((t) => t.def), executors: Object.fromEntries(tools.map((t) => [t.def.name, t.run])) };
+  }
   const enabled = new Set(agent.skills.filter((s) => s.enabled).map((s) => s.kind));
   const defs = serverTools(agent, enabled);
   const executors: Record<string, Executor> = {};
@@ -100,6 +108,7 @@ export function buildTools(agent: Agent): AssembledTools {
 const CLI_NATIVE = new Set(["run_shell", "read_file", "list_files", "write_file", "http_request", "run_javascript"]);
 
 export function buildCliBridgeTools(agent: Agent): AssembledTools {
+  if (isRestricted(agent)) return { defs: [], executors: {} };
   const { defs, executors } = buildTools(agent);
   const keep = (name: string) => !CLI_NATIVE.has(name) && !!executors[name];
   return {
@@ -115,7 +124,10 @@ export async function runTool(
   executors: Record<string, Executor>,
   ctx: ToolContext,
 ): Promise<ToolOutput> {
-  const exec = executors[name];
+  const exec = Object.prototype.hasOwnProperty.call(executors, name) ? executors[name] : undefined;
+  if (isRestricted(ctx.agent) && name !== "compare_github_branch" && name !== "open_github_draft_pr") {
+    return "Error: This operation is not allowed for this assistant.";
+  }
   if (!exec) return `Error: unknown tool "${name}".`;
   ctx.turn ??= newTurn();
   ctx.onActivity?.(name);

@@ -77,7 +77,7 @@ const components: Components = {
 
 export const Markdown = memo(function Markdown({ content }: { content: string }) {
   return (
-    <div className="text-[13px] leading-relaxed [&>*:first-child]:mt-0">
+    <div className="text-[15px] leading-relaxed break-words [&>*:first-child]:mt-0">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {content}
       </ReactMarkdown>

@@ -1,0 +1,213 @@
+//! Codex CLI turns use the user's ChatGPT login and an empty working directory.
+//! Forge exposes a small set of local tools to this connection.
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use super::env::{apply_shell_env, find_cli};
+use super::run::Watchdog;
+use super::stream::StreamState;
+use super::ClaudeCodeState;
+use crate::bridge::BridgeState;
+
+#[derive(Serialize)]
+pub struct CodexStatus {
+    available: bool,
+    signed_in: bool,
+}
+
+fn command(bin: &Path) -> Command {
+    let mut cmd = Command::new(bin);
+    apply_shell_env(&mut cmd);
+    cmd.env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY");
+    cmd
+}
+
+fn uses_chatgpt(bin: &Path) -> bool {
+    command(bin).args(["login", "status"]).output().is_ok_and(|out| {
+        out.status.success()
+            && [&out.stdout, &out.stderr]
+                .iter()
+                .any(|s| String::from_utf8_lossy(s).contains("Logged in using ChatGPT"))
+    })
+}
+
+#[tauri::command]
+pub async fn codex_cli_detect() -> Result<CodexStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let bin = find_cli("codex");
+        CodexStatus {
+            available: bin.is_some(),
+            signed_in: bin.as_deref().is_some_and(uses_chatgpt),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn codex_cli_run(
+    app: AppHandle,
+    state: State<ClaudeCodeState>,
+    run_id: String,
+    system: String,
+    prompt: String,
+    bridge_tools: Option<Vec<Value>>,
+) -> Result<(), String> {
+    if run_id.len() != 10
+        || !run_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("Invalid conversation run ID.".into());
+    }
+    let bin = find_cli("codex").ok_or("Codex CLI is not installed. Install it and run `codex login`.")?;
+    let dir = std::env::temp_dir().join(format!("forge-codex-{}-{run_id}", std::process::id()));
+    std::fs::create_dir(&dir).map_err(|e| format!("Could not prepare Codex chat: {e}"))?;
+    let mut cmd = command(&bin);
+    cmd.current_dir(&dir).args([
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-c",
+        "approval_policy=\"never\"",
+        "-c",
+        "forced_login_method=\"chatgpt\"",
+        "-c",
+        "web_search=\"disabled\"",
+        "-c",
+        "model_reasoning_effort=\"low\"",
+        "--disable",
+        "shell_tool",
+        "--disable",
+        "unified_exec",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "--disable",
+        "apps",
+        "--disable",
+        "hooks",
+    ]);
+    let bridge = app.state::<BridgeState>();
+    let tools: Vec<_> = bridge_tools
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|tool| {
+            matches!(
+                tool["name"].as_str(),
+                Some("ask_teammate" | "remember" | "schedule_routine")
+            )
+        })
+        .collect();
+    if bridge.available() && !tools.is_empty() {
+        let entry = bridge.register(&run_id, tools, false);
+        let url = entry["url"].to_string();
+        if let Some(token) = entry["headers"]["Authorization"]
+            .as_str()
+            .and_then(|header| header.strip_prefix("Bearer "))
+        {
+            cmd.env("FORGE_CODEX_BRIDGE_TOKEN", token);
+            cmd.arg("-c").arg(format!("mcp_servers.forge.url={url}"));
+            cmd.args([
+                "-c",
+                "mcp_servers.forge.bearer_token_env_var=\"FORGE_CODEX_BRIDGE_TOKEN\"",
+            ]);
+        }
+    }
+    cmd.arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| {
+        bridge.unregister(&run_id);
+        let _ = std::fs::remove_dir(&dir);
+        format!("Could not start Codex: {e}")
+    })?;
+    let stdout = child.stdout.take().ok_or("Codex stdout was unavailable.")?;
+    let stdin = child.stdin.take().ok_or("Codex stdin was unavailable.")?;
+    state.children.lock().unwrap().insert(run_id.clone(), child);
+    let watchdog = Watchdog::spawn(app.clone(), run_id.clone());
+    std::thread::spawn(move || {
+        let mut stdin = stdin;
+        let _ = write!(stdin, "{system}\n\n[Conversation]\n{prompt}");
+    });
+    std::thread::spawn(move || {
+        let mut stream = StreamState::new(run_id.clone(), String::new());
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            watchdog.touch();
+            if let Ok(event) = serde_json::from_str::<Value>(&line) {
+                apply_event(&mut stream, &event);
+            }
+        }
+        let child = app.state::<ClaudeCodeState>().children.lock().unwrap().remove(&run_id);
+        let status = child.and_then(|mut c| c.wait().ok());
+        if watchdog.finish() {
+            stream.error = Some("Codex timed out and was stopped.".into());
+        } else if stream.error.is_none() && (!status.is_some_and(|s| s.success()) || stream.text.is_empty()) {
+            stream.error = Some("Codex couldn't finish this reply. Check your ChatGPT login in Settings.".into());
+        }
+        app.state::<BridgeState>().unregister(&run_id);
+        let _ = std::fs::remove_dir(&dir);
+        let _ = app.emit("cc://event", stream.into_done());
+    });
+    Ok(())
+}
+
+fn apply_event(stream: &mut StreamState, event: &Value) {
+    match event["type"].as_str() {
+        Some("item.completed") if event["item"]["type"] == "agent_message" => {
+            if let Some(text) = event["item"]["text"].as_str() {
+                stream.text = text.to_string();
+            }
+        }
+        Some("turn.completed") => {
+            // A reconnect can report a transient error before the turn succeeds.
+            stream.error = None;
+            stream.input_tokens = event["usage"]["input_tokens"].as_u64().unwrap_or_default();
+            stream.output_tokens = event["usage"]["output_tokens"].as_u64().unwrap_or_default();
+        }
+        Some("turn.failed") | Some("error") => {
+            if let Some(message) = event["error"]["message"].as_str().or_else(|| event["message"].as_str()) {
+                stream.error = Some(message.to_string());
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_final_message_and_usage_from_codex_events() {
+        let mut state = StreamState::new("test".into(), String::new());
+        apply_event(
+            &mut state,
+            &json!({"type":"item.completed","item":{"type":"agent_message","text":"Checking"}}),
+        );
+        apply_event(
+            &mut state,
+            &json!({"type":"item.completed","item":{"type":"agent_message","text":"Final answer"}}),
+        );
+        apply_event(
+            &mut state,
+            &json!({"type":"turn.completed","usage":{"input_tokens":15,"output_tokens":3}}),
+        );
+        assert_eq!(
+            (state.text.as_str(), state.input_tokens, state.output_tokens),
+            ("Final answer", 15, 3)
+        );
+    }
+}

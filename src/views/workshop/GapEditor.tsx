@@ -1,7 +1,7 @@
-import { type ComponentType } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useState, type ComponentType } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
-import { Button, EmptyState } from "@/components/ui";
+import { Button, EmptyState, Modal } from "@/components/ui";
 import { PageBody, PageHeader } from "@/components/Shell";
 import { usePublished } from "@/stores/published";
 import { Icon } from "@/components/Icon";
@@ -14,6 +14,8 @@ import { EnvironmentSection } from "./sections/Environment";
 import { AdvancedSection } from "./sections/Advanced";
 import { PackKnowledge } from "../agent/KnowledgeTab";
 import { useExportGap } from "./useExportGap";
+import { chatPath } from "@/lib/destinations";
+import { encodeShareCode } from "@/lib/gapfile";
 
 type Section = "identity" | "agents" | "knowledge" | "mcp" | "environment" | "advanced";
 /** Adding a section is one entry here plus its component in ./sections. */
@@ -55,6 +57,8 @@ export function GapEditorView() {
   const publish = usePublished((s) => s.publish);
   const unpublish = usePublished((s) => s.unpublish);
   const published = usePublished((s) => (gap ? s.isPublished(gap.slug) : false));
+  const [share, setShare] = useState(false);
+  const [copyState, setCopyState] = useState("");
 
   if (!gap) {
     return (
@@ -71,38 +75,44 @@ export function GapEditorView() {
   const Body = SECTIONS.find((s) => s.id === section)!.Body;
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="pack-editor-shell flex h-screen flex-col">
       <PageHeader
         back={{ to: "/gaps", label: "Packs" }}
         title={gap.name}
-        subtitle={`v${gap.version} · ${gap.agents.length} agent${gap.agents.length === 1 ? "" : "s"}${gap.description ? ` · ${gap.description}` : ""}`}
+        subtitle={gap.description || undefined}
         actions={
           <>
-            <Button icon="download" onClick={() => exportGap(gap)}>
-              Export .gap
+            <Button
+              icon="upload"
+              onClick={() => {
+                setCopyState("");
+                setShare(true);
+              }}
+            >
+              Sharing
             </Button>
-            {published ? (
-              <Button icon="check" onClick={() => unpublish(gap.slug)} title="Remove from your Marketplace listing">
-                Published
-              </Button>
-            ) : (
-              <Button icon="store" onClick={() => publish(gap)}>
-                Publish
-              </Button>
+            {gap.agents.length > 0 && (
+              <Link className="btn-primary" to={chatPath(gap)}>
+                <Icon name="message" size={15} /> Open chat
+              </Link>
             )}
           </>
         }
       />
 
-      <div className="flex flex-1 overflow-hidden">
-        <nav className="w-[184px] shrink-0 space-y-px border-r border-border p-3">
+      <div className="pack-editor flex min-h-0 flex-1 flex-col overflow-hidden">
+        <nav
+          aria-label="Pack settings"
+          className="pack-editor-nav flex shrink-0 gap-1 overflow-auto border-b border-border bg-surface/50 p-3"
+        >
           {SECTIONS.map((s) => (
             <button
               key={s.id}
               onClick={() => setSection(s.id)}
+              aria-current={section === s.id ? "page" : undefined}
               className={clsx(
-                "flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
-                section === s.id ? "bg-surface-2/70 font-medium text-ink" : "text-ink-2 hover:text-ink",
+                "flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm transition-colors",
+                section === s.id ? "bg-brand/10 font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink",
               )}
             >
               <Icon name={s.icon} size={15} className={section === s.id ? "text-brand" : "text-ink-3"} />
@@ -114,12 +124,55 @@ export function GapEditorView() {
           ))}
         </nav>
 
-        <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-2xl space-y-6 px-8 py-6">
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-2xl space-y-6 px-5 py-6 lg:px-8">
             <Body gap={gap} />
           </div>
         </div>
       </div>
+      {share && (
+        <Modal open onClose={() => setShare(false)} title="Share this pack">
+          <p className="mb-4 text-sm text-ink-2">Export a file or copy a share code to give someone this pack.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              icon="download"
+              onClick={() => {
+                setShare(false);
+                void exportGap(gap);
+              }}
+            >
+              Export pack
+            </Button>
+            <Button
+              icon="copy"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(encodeShareCode(gap));
+                  setCopyState("Share code copied.");
+                } catch {
+                  setCopyState("Couldn’t copy the code. You can export the pack instead.");
+                }
+              }}
+            >
+              Copy share code
+            </Button>
+          </div>
+          {copyState && (
+            <p role="status" className="mt-2 text-sm text-ink-2">
+              {copyState}
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <p className="text-sm text-ink-2">
+              {published ? "Listed in Explore on this device." : "Add this pack to Explore on this device."}
+            </p>
+            <Button onClick={() => (published ? unpublish(gap.slug) : publish(gap))}>
+              {published ? "Remove listing" : "List in Explore"}
+            </Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type { Channel } from "@/types/domain";
 import { useGaps } from "@/stores/gaps";
 import { channelKey } from "@/stores/channelRuntime";
 import { rt } from "./send";
+import { settleWhere } from "./approvals";
 
 export const PAIR_TTL_MS = 10 * 60_000;
 export const MAX_PAIR_ATTEMPTS = 5;
@@ -40,6 +41,8 @@ export function checkPairCode(key: string, guess: string): "ok" | "wrong" | "non
 }
 
 export function removeOwner(hostId: string, channel: Channel, ownerId: string): void {
+  const key = channelKey(hostId, channel.id);
+  settleWhere((ref) => ref.key === key && ref.senderId === ownerId, "no");
   useGaps.getState().upsertChannel(hostId, {
     ...channel,
     owners: (channel.owners ?? []).filter((o) => o.id !== ownerId),

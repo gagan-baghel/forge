@@ -53,7 +53,7 @@ describe("background-run token settings", () => {
     render(ui);
 
     await user.type(screen.getByPlaceholderText(/sk-ant-oat/), "sk-ant-oat-abc123");
-    await user.click(screen.getAllByRole("button", { name: "Save" })[1]);
+    await user.click(screen.getAllByRole("button", { name: "Save" })[0]);
 
     expect(useSettings.getState().ccToken).toBe("sk-ant-oat-abc123");
     expect(await screen.findByText("connected")).toBeInTheDocument();

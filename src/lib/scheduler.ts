@@ -13,6 +13,7 @@ import type { Agent } from "@/types/domain";
 import { useRoutines } from "@/stores/routines";
 import { useGaps } from "@/stores/gaps";
 import { logger } from "./log";
+import { classifyError } from "./runError";
 
 const webhookOf = (channels: Agent["channels"] = []) => channels.find((c) => c.kind === "discord")?.config?.webhook;
 
@@ -34,8 +35,9 @@ let timer: ReturnType<typeof setInterval> | null = null;
 /** Execute one routine end to end and record the run. Shared by the cron
  *  tick and the Schedules view's "Run now" action. */
 async function fireRoutine(routineId: string, manual = false): Promise<void> {
-  const r = useRoutines.getState().routines.find((x) => x.id === routineId);
-  if (!r) return;
+  const store = useRoutines.getState();
+  const r = store.routines.find((x) => x.id === routineId);
+  if (!r || store.running[routineId]) return;
   const found = useGaps.getState().findAgent(r.agentId);
   if (!found) return;
   const { agent } = found;
@@ -43,10 +45,16 @@ async function fireRoutine(routineId: string, manual = false): Promise<void> {
   // "Run now" is the user asking, so it runs anyway.
   if (agent.status === "paused" && !manual) return;
 
-  useRoutines.getState().update(r.id, { lastRunAt: Date.now(), nextRunAt: nextRun(r.cron, new Date()) });
+  store.setRunning(r.id, true);
+  store.update(r.id, {
+    lastRunAt: Date.now(),
+    nextRunAt: nextRun(r.cron, new Date()),
+    lastFailure: undefined,
+    missedAt: undefined,
+  });
   // A paired phone, if the agent has one: approvals go there and so does the result.
-  const owner = ownerChannelRef(agent);
   try {
+    const owner = ownerChannelRef(agent);
     const result = await recordRun(
       agent,
       "schedule",
@@ -55,9 +63,10 @@ async function fireRoutine(routineId: string, manual = false): Promise<void> {
     );
     await deliverToDiscord(agent, `⏰ ${r.name}\n\n${result.text}`);
     if (owner) await sendText(owner, `⏰ ${r.name}\n\n${result.text || "Done."}`).catch(() => {});
-  } catch {
-    // recordRun already logged the failure; a routine must not take the
-    // scheduler down with it.
+  } catch (error) {
+    store.update(r.id, { lastFailure: classifyError(error) });
+  } finally {
+    store.setRunning(r.id, false);
   }
 }
 
@@ -81,9 +90,15 @@ export function tick(now = new Date()): void {
   // The first tick after launch checks only now; catch-up covers gaps while open.
   const from = lastChecked ? Math.max(lastChecked + 60000, minute - (CATCH_UP_MINUTES - 1) * 60000) : minute;
   lastChecked = minute;
+  if (from > minute) return;
 
   for (const r of useRoutines.getState().routines) {
-    if (!r.enabled) continue;
+    if (!r.enabled || useRoutines.getState().running[r.id]) continue;
+    const agent = useGaps.getState().findAgent(r.agentId)?.agent;
+    if (!agent || agent.status === "paused") continue;
+    if (r.nextRunAt && r.nextRunAt < from) {
+      useRoutines.getState().update(r.id, { missedAt: r.nextRunAt, nextRunAt: nextRun(r.cron, now) });
+    }
     for (let m = from; m <= minute; m += 60000) {
       // Already ran in or after this minute (Run now, or an earlier tick).
       if (r.lastRunAt && r.lastRunAt >= m) continue;

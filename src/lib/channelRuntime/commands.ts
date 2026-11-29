@@ -13,6 +13,7 @@ import { settleWhere } from "./approvals";
 import { removeOwner } from "./pairing";
 import { abortChat } from "./runs";
 import { chatKeyOf, isPack, quiet, rt, sendText, type Host, type InboundMessage } from "./send";
+import { isRestricted, runtimeFor } from "../agentPermissions";
 
 export const HELP = [
   "Just message me what you need — I'll do it and report back.",
@@ -41,11 +42,10 @@ function remoteState({ host, channel, chatKey }: CommandContext): string {
   const settings = useSettings.getState();
   const until = rt().trustUntil[chatKey] ?? 0;
   const busy = !!rt().busy[chatKey];
-  const runtime = (a: { runtime?: string }) =>
-    (a.runtime ?? settings.runtime) === "claude-code" ? "Claude Code" : "Claude API";
+  const labels = { "claude-code": "Claude Code", api: "Claude API", codex: "Codex CLI" };
   const who = isPack(host)
     ? `${host.name} · ${host.agents.map((a) => `${a.name}${a.status === "paused" ? " (paused)" : ""}`).join(", ")}`
-    : `${host.name} · ${runtime(host)} · ${host.model}`;
+    : `${host.name} · ${labels[runtimeFor(host, settings.runtime)]}`;
   return [
     who,
     busy ? "Working on a task (/stop to cancel)" : "Idle",
@@ -83,7 +83,11 @@ const COMMANDS: Record<string, Command> = {
     rt().log(ref.key, "security", `${msg.from} unpaired`);
     quiet(sendText(ref, "Disconnected. Pair again from Forge any time."));
   },
-  screenshot: async ({ channel, ref }) => {
+  screenshot: async ({ channel, ref, host }) => {
+    if (isPack(host) ? host.agents.length > 0 && host.agents.every(isRestricted) : isRestricted(host)) {
+      quiet(sendText(ref, "This connection’s assistants do not have screen access."));
+      return;
+    }
     if (!channel.remoteControl) {
       quiet(sendText(ref, "Remote control is off for this bot — turn it on in Forge → Remote."));
       return;
@@ -101,5 +105,5 @@ const COMMANDS: Record<string, Command> = {
 /** The command a message invokes, if any (`/stop`, `/stop@bot`). */
 export function commandFor(text: string): Command | undefined {
   const name = /^\/(\w+)(?:@\w+)?\b/.exec(text)?.[1]?.toLowerCase();
-  return name ? COMMANDS[name] : undefined;
+  return name && Object.prototype.hasOwnProperty.call(COMMANDS, name) ? COMMANDS[name] : undefined;
 }

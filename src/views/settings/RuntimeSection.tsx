@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { Badge, Button, Card, CardHeader } from "@/components/ui";
 import { useClaudeCode } from "@/hooks/useClaudeCode";
 import { useSettings } from "@/stores/settings";
+import { detectCodex } from "@/lib/claudeCode";
 
 /** One selectable runtime: title, blurb, status badge and a radio mark. */
 function Choice({
@@ -51,11 +52,47 @@ export function RuntimeSection() {
   const ccToken = useSettings((s) => s.ccToken);
   const { info, available, desktop, install, installing, installLog, installError } = useClaudeCode();
   const onCC = runtime === "claude-code";
+  const [codexStatus, setCodexStatus] = useState<Awaited<ReturnType<typeof detectCodex>> | null>(null);
+  const checkCodex = useCallback(() => {
+    void detectCodex().then(setCodexStatus, () => setCodexStatus({ available: false, signed_in: false }));
+  }, []);
+  useEffect(() => {
+    if (desktop) void detectCodex().then(setCodexStatus, () => setCodexStatus({ available: false, signed_in: false }));
+  }, [desktop]);
 
   return (
     <Card>
-      <CardHeader title="Runtime" hint="How agents run. Each agent can override this in its Config tab." />
+      <CardHeader title="Your connection" hint="Choose how your assistants reply." />
       <div className="space-y-2">
+        <Choice
+          selected={runtime === "codex"}
+          onSelect={() => setRuntime("codex")}
+          title="Codex CLI (ChatGPT)"
+          body="Uses your ChatGPT sign-in and its Codex allowance."
+          badge={
+            <Badge tone={codexStatus?.signed_in ? "success" : "warn"}>
+              {!desktop
+                ? "desktop only"
+                : !codexStatus
+                  ? "checking…"
+                  : codexStatus.signed_in
+                    ? "signed in"
+                    : codexStatus.available
+                      ? "sign in"
+                      : "not installed"}
+            </Badge>
+          }
+        />
+        {runtime === "codex" && desktop && !codexStatus?.signed_in && (
+          <div className="rounded-xl border border-border p-4 text-sm text-ink-2">
+            <p>
+              Install the Codex CLI if needed, then run <code>codex login</code> and sign in with ChatGPT.
+            </p>
+            <Button className="mt-3" onClick={() => void checkCodex()}>
+              Check connection
+            </Button>
+          </div>
+        )}
         {/* Local Claude Code daemon — automatic, no connect step. */}
         <Choice
           selected={onCC}
@@ -63,20 +100,20 @@ export function RuntimeSection() {
           title="Local Claude Code"
           body={
             <>
-              Runs on your local Claude Code — no API key, nothing metered.
+              Uses your Claude Code subscription and its usage limits.
               {available && info?.version ? ` Using ${info.version.split(" ")[0]}.` : ""}
             </>
           }
           badge={
             <Badge tone={desktop && available ? "success" : "warn"}>
-              {!desktop ? "desktop only" : available ? "ready" : "not found"}
+              {!desktop ? "desktop only" : !info ? "checking…" : available ? "installed" : "not found"}
             </Badge>
           }
         />
 
         {/* Without the CLI the Claude Code runtime cannot run at all, so offer
             the in-app install rather than leaving the user at a dead end. */}
-        {desktop && !available && (
+        {onCC && desktop && info && !available && (
           <div className="space-y-2 rounded-lg border border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] text-ink-2">
@@ -102,17 +139,15 @@ export function RuntimeSection() {
             so they 401 even while `claude` works fine in a terminal. A long-lived
             token from `claude setup-token` is the supported fix; it is passed to
             every run as CLAUDE_CODE_OAUTH_TOKEN. */}
-        {desktop && available && (
+        {runtime !== "codex" && desktop && available && (
           <div className="space-y-3 rounded-lg border border-border p-4">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[13px] font-medium">Background-run token</span>
               <Badge tone={ccToken ? "success" : "warn"}>{ccToken ? "connected" : "not set"}</Badge>
             </div>
             <p className="text-xs leading-relaxed text-ink-3">
-              Not an API key — this is your existing Claude Code subscription, still $0 and nothing metered. Being
-              signed in to <code className="font-mono">claude</code> in a terminal is normally enough, but that
-              session&apos;s token is short-lived and background runs can&apos;t refresh it, so they start failing while
-              your terminal keeps working. A long-lived token off the same subscription fixes it for good:
+              If routines ask you to sign in again, run this command in Terminal and paste the token below. It uses your
+              existing Claude Code subscription.
             </p>
             <pre className="overflow-x-auto rounded-md border border-border bg-bg px-3 py-2 font-mono text-xs text-ink-2">
               claude setup-token
@@ -127,8 +162,8 @@ export function RuntimeSection() {
         <Choice
           selected={runtime === "api"}
           onSelect={() => setRuntime("api")}
-          title="Use Claude API instead"
-          body="Direct BYOK calls, metered per token."
+          title="Claude API"
+          body="Use your own API key. Anthropic bills for usage."
           badge={<Badge tone={apiKey ? "success" : "warn"}>{apiKey ? "key set" : "no key"}</Badge>}
         />
       </div>

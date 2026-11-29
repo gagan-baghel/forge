@@ -124,8 +124,9 @@ export type AgentStatus = "active" | "paused";
  * How an agent's turns are executed:
  *  - "api"         — direct BYOK calls to the Claude API (metered).
  *  - "claude-code" — the local Claude Code CLI, on your subscription (nothing metered).
+ *  - "codex" — the local Codex CLI, using your ChatGPT allowance.
  */
-export type RuntimeKind = "api" | "claude-code";
+export type RuntimeKind = "api" | "claude-code" | "codex";
 
 /** A skill is a named capability the agent can invoke (a tool). */
 export interface Skill {
@@ -133,7 +134,7 @@ export interface Skill {
   name: string;
   description: string;
   /** Built-in handler key, or "custom" for prompt-only skills. */
-  kind: "web_search" | "code" | "files" | "http" | "memory" | "computer" | "custom";
+  kind: "web_search" | "code" | "files" | "http" | "memory" | "schedules" | "computer" | "custom";
   enabled: boolean;
 }
 
@@ -219,6 +220,8 @@ export interface Agent {
   model: ModelId;
   /** Per-agent runtime override; falls back to the global default when unset. */
   runtime?: RuntimeKind;
+  /** Only explicitly granted capabilities may execute. */
+  execution?: "restricted";
   /**
    * Hold facts the agent saves for your OK before they count. Memories you
    * write yourself are kept as-is.
@@ -355,6 +358,8 @@ export interface Run {
    */
   group?: string;
   summary?: string;
+  /** Local result of a scheduled run, available in Activity. */
+  routineOutput?: string;
 }
 
 /* ----------------------------- Schedules ------------------------------ */
@@ -370,6 +375,8 @@ export interface Routine {
   enabled: boolean;
   lastRunAt?: number;
   nextRunAt?: number;
+  lastFailure?: ErrorKind;
+  missedAt?: number;
 }
 
 /* ----------------------------- Settings ------------------------------- */

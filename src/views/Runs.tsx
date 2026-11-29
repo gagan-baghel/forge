@@ -2,7 +2,7 @@ import { useState } from "react";
 import clsx from "clsx";
 import { PageBody, PageHeader } from "@/components/Shell";
 import { TABS } from "@/components/navTabs";
-import { Button, Card, Badge, EmptyState, StatusDot } from "@/components/ui";
+import { Button, Card, Badge, EmptyState, Modal, StatusDot } from "@/components/ui";
 import { Icon } from "@/components/Icon";
 import { useRuns } from "@/stores/runs";
 import { useGaps } from "@/stores/gaps";
@@ -16,7 +16,7 @@ const TRIGGER_LABEL: Record<string, string> = { channel: "phone" };
 const DOT: Partial<Record<Run["status"], string>> = { success: "live", error: "error", running: "ready" };
 const TONE: Partial<Record<Run["status"], "success" | "danger">> = { success: "success", error: "danger" };
 
-const COLS = "grid grid-cols-[auto_minmax(0,1fr)_64px_72px_72px_72px] items-center gap-x-4 px-5";
+const COLS = "activity-grid grid items-center gap-x-4 px-4 sm:px-5";
 
 /**
  * Every run, one row per thing you asked: an agent on its own is a row; a
@@ -33,7 +33,7 @@ export function RunsView() {
       <PageHeader
         title="Activity"
         tabs={TABS.activity}
-        subtitle="Every run, with tokens and cost. Pack chats show as one entry per message."
+        subtitle="See what your assistants did and what each run used."
         actions={
           runs.length > 0 && (
             <Button
@@ -57,12 +57,19 @@ export function RunsView() {
       <PageBody>
         {runs.length === 0 ? (
           <Card className="p-0">
-            <EmptyState icon="activity" title="No runs yet" body="Chat with a pack or an agent to generate runs." />
+            <EmptyState
+              icon="activity"
+              title="No runs yet"
+              body="Your assistant activity will appear here after your first chat."
+            />
           </Card>
         ) : (
-          <Card className="overflow-hidden p-0">
+          <Card className="activity-list overflow-hidden p-0">
             <div
-              className={clsx(COLS, "h-9 border-b border-border bg-surface-2/40 text-[11px] font-medium text-ink-3")}
+              className={clsx(
+                COLS,
+                "activity-columns h-9 border-b border-border bg-surface-2/40 text-[11px] font-medium text-ink-3",
+              )}
             >
               <span className="w-2" />
               <span>Pack or agent</span>
@@ -90,28 +97,45 @@ export function RunsView() {
 }
 
 function RunRow({ run: r, nested }: { run: Run; nested?: boolean }) {
+  const [showResult, setShowResult] = useState(false);
   return (
-    <div className={clsx(COLS, "py-2.5 transition-colors hover:bg-surface-2/50", nested && "bg-surface/40 pl-12")}>
-      <StatusDot status={DOT[r.status] ?? "draft"} />
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-[13px] font-medium">{r.agentName}</span>
-          {!nested && <span className="chip">{TRIGGER_LABEL[r.trigger] ?? r.trigger}</span>}
+    <>
+      <div className={clsx(COLS, "py-2.5 transition-colors hover:bg-surface-2/50", nested && "bg-surface/40 sm:pl-10")}>
+        <StatusDot status={DOT[r.status] ?? "draft"} />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-[13px] font-medium">{r.agentName}</span>
+            {!nested && <span className="chip">{TRIGGER_LABEL[r.trigger] ?? r.trigger}</span>}
+          </div>
+          <div className="truncate text-xs text-ink-3">
+            {nested ? "" : `${relativeTime(r.startedAt)}${r.summary ? " · " : ""}`}
+            {r.summary ?? ""}
+          </div>
+          {r.routineOutput && (
+            <button className="mt-1 text-xs font-medium text-brand hover:underline" onClick={() => setShowResult(true)}>
+              View result
+            </button>
+          )}
         </div>
-        <div className="truncate text-xs text-ink-3">
-          {nested ? "" : `${relativeTime(r.startedAt)}${r.summary ? " · " : ""}`}
-          {r.summary ?? ""}
-        </div>
+        <span data-label="Time" className="activity-metric text-right text-xs tabular-nums text-ink-2">
+          {r.endedAt ? fmtDuration(r.endedAt - r.startedAt) : "—"}
+        </span>
+        <span data-label="Tokens" className="activity-metric text-right text-xs tabular-nums text-ink-2">
+          {fmtTokens(r.tokensIn + r.tokensOut)}
+        </span>
+        <span data-label="Cost" className="activity-metric text-right text-xs tabular-nums text-ink-2">
+          {fmtUsd(r.costUsd)}
+        </span>
+        <span className="activity-status text-right">
+          <Badge tone={TONE[r.status] ?? "neutral"}>{r.status}</Badge>
+        </span>
       </div>
-      <span className="text-right text-xs tabular-nums text-ink-2">
-        {r.endedAt ? fmtDuration(r.endedAt - r.startedAt) : "—"}
-      </span>
-      <span className="text-right text-xs tabular-nums text-ink-2">{fmtTokens(r.tokensIn + r.tokensOut)}</span>
-      <span className="text-right text-xs tabular-nums text-ink-2">{fmtUsd(r.costUsd)}</span>
-      <span className="text-right">
-        <Badge tone={TONE[r.status] ?? "neutral"}>{r.status}</Badge>
-      </span>
-    </div>
+      {showResult && (
+        <Modal open onClose={() => setShowResult(false)} title={`${r.agentName}’s routine result`}>
+          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">{r.routineOutput}</p>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -135,7 +159,7 @@ function PackRow({ entry: e }: { entry: PackEntry }) {
               className={clsx("shrink-0 text-ink-3 transition-transform", open && "rotate-90")}
             />
             <span className="truncate text-[13px] font-medium">{pack}</span>
-            <span className="chip">pack chat</span>
+            <span className="hidden sm:inline text-xs text-ink-3">Group</span>
             <span className="truncate text-xs text-ink-3">{names.join(" → ")}</span>
           </div>
           <div className="truncate pl-5 text-xs text-ink-3">
@@ -143,12 +167,16 @@ function PackRow({ entry: e }: { entry: PackEntry }) {
             {e.summary ? ` · ${e.summary}` : ""}
           </div>
         </div>
-        <span className="text-right text-xs tabular-nums text-ink-2">
+        <span data-label="Time" className="activity-metric text-right text-xs tabular-nums text-ink-2">
           {e.endedAt ? fmtDuration(e.endedAt - e.startedAt) : "—"}
         </span>
-        <span className="text-right text-xs tabular-nums text-ink-2">{fmtTokens(e.tokens)}</span>
-        <span className="text-right text-xs tabular-nums text-ink-2">{fmtUsd(e.costUsd)}</span>
-        <span className="text-right">
+        <span data-label="Tokens" className="activity-metric text-right text-xs tabular-nums text-ink-2">
+          {fmtTokens(e.tokens)}
+        </span>
+        <span data-label="Cost" className="activity-metric text-right text-xs tabular-nums text-ink-2">
+          {fmtUsd(e.costUsd)}
+        </span>
+        <span className="activity-status text-right">
           <Badge tone={TONE[e.status] ?? "neutral"}>{e.status}</Badge>
         </span>
       </button>

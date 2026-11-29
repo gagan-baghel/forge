@@ -13,7 +13,7 @@
  */
 import type { Agent, Channel } from "@/types/domain";
 import { invoke, isDesktop } from "../platform";
-import { setRemoteApprover, type ChannelRef } from "../approval";
+import { setApprovalRecipient, setRemoteApprover, type ChannelRef } from "../approval";
 import { errorMessage } from "../runError";
 import { useGaps } from "@/stores/gaps";
 import { useSettings } from "@/stores/settings";
@@ -37,6 +37,15 @@ export async function initChannelListener(): Promise<void> {
   if (listening || !isDesktop()) return;
   listening = true;
   setRemoteApprover(remoteApprove);
+  setApprovalRecipient((agentId) => {
+    const found = useGaps.getState().findAgent(agentId);
+    return (
+      found &&
+      pairedChannel([found.agent, found.gap], (c) =>
+        c.owners?.find((owner) => `${owner.id}:${owner.chatId}` === c.config?.desktopApprovalRecipient),
+      )
+    );
+  });
   useGaps.subscribe(stopOrphans);
   const { listen } = await import("@tauri-apps/api/event");
   await listen<InboundMessage>("channel://message", (e) => {
@@ -87,7 +96,6 @@ export async function startChannel(host: Host, channel: Channel): Promise<void> 
             channelId: key,
             token: channel.token ?? "",
             discordChannelId: channel.config?.channelId ?? "",
-            trigger: channel.config?.trigger ?? "all",
           })
         : await invoke<{ username: string }>("telegram_start", { channelId: key, token: channel.token ?? "" });
     rt().setRunning(key, true);
@@ -135,14 +143,30 @@ export async function resumeChannels(): Promise<void> {
  * needs a yes can get one from the phone.
  */
 export function ownerChannelRef(agent: Agent): ChannelRef | undefined {
-  const running = rt().running;
   const pack = useGaps.getState().findGap(agent.gapId);
-  for (const host of (pack ? [agent, pack] : [agent]) as Host[])
+  return pairedChannel(pack ? [agent, pack] : [agent], (channel) =>
+    channel.remoteControl ? channel.owners?.[0] : undefined,
+  );
+}
+
+function pairedChannel(
+  hosts: Host[],
+  recipient: (channel: Channel) => NonNullable<Channel["owners"]>[number] | undefined,
+): ChannelRef | undefined {
+  const running = rt().running;
+  for (const host of hosts)
     for (const c of hostChannels(host)) {
       const key = channelKey(host.id, c.id);
-      const owner = c.owners?.[0];
-      if (c.remoteControl && owner && c.token && running[key] && isBotKind(c.kind)) {
-        return { kind: c.kind, token: c.token, chatId: owner.chatId, key, remote: true };
+      const owner = recipient(c);
+      if (owner && c.token && running[key] && isBotKind(c.kind)) {
+        return {
+          kind: c.kind,
+          token: c.token,
+          chatId: owner.chatId,
+          senderId: owner.id,
+          key,
+          remote: !!c.remoteControl,
+        };
       }
     }
   return undefined;

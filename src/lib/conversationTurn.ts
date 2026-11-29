@@ -30,6 +30,14 @@ export interface ConversationTurnOpts {
   extraSystem?: string;
   /** Pack chats: the message's run group (see Run.group); also routes saved memories to the pack. */
   group?: string;
+  retryMessageId?: string;
+}
+
+export function failedTurn(messages: ChatMessage[]) {
+  const reply = messages[messages.length - 1];
+  const request = messages[messages.length - 2];
+  if (reply?.role !== "assistant" || !reply.error || reply.pending || request?.role !== "user") return undefined;
+  return { reply, request, retryable: !reply.content && !reply.toolCalls?.length };
 }
 
 export async function runConversationTurn(
@@ -40,18 +48,25 @@ export async function runConversationTurn(
 ): Promise<AgentTurnResult> {
   const convs = useConversations.getState();
 
-  const userMsg: ChatMessage = { id: nanoid(8), role: "user", content: text, createdAt: Date.now() };
-  convs.appendMessage(conversationId, userMsg);
-
-  const assistantId = nanoid(8);
-  convs.appendMessage(conversationId, {
+  const assistantId = opts.retryMessageId ?? nanoid(8);
+  const assistant: ChatMessage = {
     id: assistantId,
     role: "assistant",
     content: "",
     createdAt: Date.now(),
     pending: true,
     agentId: agent.id,
-  });
+  };
+  if (opts.retryMessageId) {
+    const failure = failedTurn(convs.get(conversationId)?.messages ?? []);
+    if (!failure?.retryable || failure.reply.id !== opts.retryMessageId || failure.request.content.trim() !== text) {
+      throw new Error("Only the last unanswered message can be retried.");
+    }
+    convs.updateMessage(conversationId, assistantId, { ...assistant, error: undefined });
+  } else {
+    convs.appendMessage(conversationId, { id: nanoid(8), role: "user", content: text, createdAt: Date.now() });
+    convs.appendMessage(conversationId, assistant);
+  }
 
   const conv = convs.get(conversationId);
   // A pack chat holds one Claude Code session per agent; a session is one agent's.
@@ -89,6 +104,7 @@ export async function runConversationTurn(
           resumeSessionId,
           channel: opts.channel,
           headless: opts.headless,
+          pairedRequest: opts.trigger === "channel",
           extraTools: opts.extraTools,
           extraSystem: opts.extraSystem,
           packChat: !!opts.group,

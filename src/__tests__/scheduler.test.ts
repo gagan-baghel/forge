@@ -43,6 +43,32 @@ describe("scheduler tick", () => {
     expect(runAgentHeadless).not.toHaveBeenCalled();
   });
 
+  it("marks a missed routine without calling the model when Forge reopens", () => {
+    const id = useRoutines.getState().routines[0].id;
+    useRoutines.getState().update(id, { nextRunAt: at(9, 0).getTime() });
+    tick(at(9, 3));
+    expect(runAgentHeadless).not.toHaveBeenCalled();
+    const [routine] = useRoutines.getState().routines;
+    expect(routine.missedAt).toBe(at(9, 0).getTime());
+    expect(routine.nextRunAt).toBeGreaterThan(at(9, 3).getTime());
+  });
+
+  it("keeps the reason for a failed routine and clears it after a successful retry", async () => {
+    const id = useRoutines.getState().routines[0].id;
+    runAgentHeadless.mockRejectedValueOnce(new Error("Network unavailable"));
+    await runRoutineNow(id);
+    expect(useRoutines.getState().routines[0].lastFailure).toBe("network");
+    expect(useRoutines.getState().running[id]).toBeUndefined();
+    await runRoutineNow(id);
+    expect(useRoutines.getState().routines[0].lastFailure).toBeUndefined();
+  });
+
+  it("does not start a second model call while the routine is running", async () => {
+    const id = useRoutines.getState().routines[0].id;
+    await Promise.all([runRoutineNow(id), runRoutineNow(id)]);
+    expect(runAgentHeadless).toHaveBeenCalledTimes(1);
+  });
+
   it("skips a paused agent's routine, but Run now still runs it", async () => {
     const agentId = useRoutines.getState().routines[0].agentId;
     useGaps.getState().updateAgent(agentId, { status: "paused" });

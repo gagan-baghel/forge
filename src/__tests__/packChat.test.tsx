@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ChatMessage, Gap } from "@/types/domain";
 import * as agentRun from "@/lib/agentRun";
 import { catchUp } from "@/lib/agentRun";
@@ -13,6 +13,8 @@ import { useMemory } from "@/stores/memory";
 import { normalizeGap } from "@/lib/gapSchema";
 import type { Run } from "@/types/domain";
 import { AgentsView } from "@/views/Agents";
+import { PackChatView } from "@/views/PackChat";
+import { AgentDetailView } from "@/views/AgentDetail";
 import { resetStores } from "@/test/reset";
 import { mockStreamingFetch, textTurn, toolTurn } from "@/test/mockClaude";
 import { useGaps } from "@/stores/gaps";
@@ -110,6 +112,7 @@ describe("shared history", () => {
     expect(text).toContain("Writer: the draft");
     expect(text).not.toContain("here's the plan");
     expect(text).not.toContain("thoughts?");
+    expect(catchUp(history, lead.id, false)).toContain("here's the plan");
   });
 
   it("adds nothing to an ordinary one-agent chat", () => {
@@ -128,7 +131,7 @@ describe("pack chat turn (end to end)", () => {
     const gap = makePack();
     const convId = useConversations.getState().newPackConversation(gap.id);
 
-    const result = await runPackTurn(gap, convId, "Give me a line about tea", { trigger: "chat" });
+    const result = await runPackTurn(gap, convId, "Give me a line about tea", { trigger: "chat", collaborate: true });
 
     expect(result.text).toBe("Here it is: Tea is a leaf with ambitions.");
     expect(spy).toHaveBeenCalledTimes(3);
@@ -151,6 +154,15 @@ describe("pack chat turn (end to end)", () => {
         .runs.map((r) => r.agentName)
         .sort(),
     ).toEqual(["Lead", "Writer"]);
+  });
+
+  it("uses one assistant by default and only adds the handoff tool when requested", async () => {
+    const spy = mockStreamingFetch([textTurn("Done")]);
+    const gap = makePack();
+    const convId = useConversations.getState().newPackConversation(gap.id);
+    await runPackTurn(gap, convId, "Hello team", { trigger: "chat" });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(sentBody(spy, 0).tools?.map((tool) => tool.name) ?? []).not.toContain("ask_teammate");
   });
 
   it("@name goes straight to that agent", async () => {
@@ -179,8 +191,20 @@ describe("ask_teammate limits", () => {
     const gap = makePack();
     const tool = teammateTool(byName(gap, "Lead"), [byName(gap, "Writer")]);
     const ctx = { agent: byName(gap, "Lead"), turn: newTurn() };
-    for (let i = 0; i < MAX_ASKS; i++) expect(await tool.run({ teammate: "Writer", request: "go" }, ctx)).toBe("ok");
+    for (let i = 0; i < MAX_ASKS; i++)
+      expect(await tool.run({ teammate: "Writer", request: `task ${i}` }, ctx)).toBe("ok");
     expect(await tool.run({ teammate: "Writer", request: "go" }, ctx)).toMatch(/^Error: you've asked/);
+  });
+
+  it("shares identical simultaneous handoffs without running the teammate twice", async () => {
+    const spy = mockStreamingFetch([textTurn("One answer")]);
+    const gap = makePack();
+    const agent = byName(gap, "Lead");
+    const tool = teammateTool(agent, [byName(gap, "Writer")]);
+    const ctx = { agent, turn: newTurn() };
+    const request = { teammate: "Writer", request: "Write a short line" };
+    expect(await Promise.all([tool.run(request, ctx), tool.run(request, ctx)])).toEqual(["One answer", "One answer"]);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an unknown teammate", async () => {
@@ -209,6 +233,33 @@ describe("ask_teammate limits", () => {
 });
 
 describe("Agents page", () => {
+  it("opens a group from Chats and returns to its selected conversation after a one-on-one chat", async () => {
+    const group = makePack();
+    const conversations = useConversations.getState();
+    const older = conversations.newPackConversation(group.id);
+    conversations.appendMessage(older, msg("user", "First group discussion"));
+    const newer = conversations.newPackConversation(group.id);
+    conversations.appendMessage(newer, msg("user", "Second group discussion"));
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/agents"]}>
+        <Routes>
+          <Route path="/agents" element={<AgentsView />} />
+          <Route path="/agents/pack/:id" element={<PackChatView />} />
+          <Route path="/agents/:id" element={<AgentDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("link", { name: /Studio Group chat · 3 teammates/ }));
+    await user.click(screen.getByRole("button", { name: "History" }));
+    await user.click(screen.getByRole("button", { name: /First group discussion/ }));
+    await user.click(screen.getByRole("link", { name: "Chat with Writer one-on-one" }));
+    expect(screen.getByRole("log", { name: "Conversation with Writer" })).toBeInTheDocument();
+    expect(screen.queryByText("First group discussion")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Back to Studio" }));
+    expect(screen.getByRole("log", { name: "Conversation with Studio" })).toHaveTextContent("First group discussion");
+  });
+
   it("lists packs, and the dropdown opens onto each pack's agents", async () => {
     makePack();
     const user = userEvent.setup();
@@ -218,9 +269,9 @@ describe("Agents page", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Studio")).toBeInTheDocument();
-    expect(screen.queryByText("Numbers and charts")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /show agents in studio/i }));
-    expect(screen.getByText("Numbers and charts")).toBeInTheDocument();
+    expect(screen.getByText("Numbers and charts")).not.toBeVisible();
+    await user.click(screen.getByText("Talk to one teammate"));
+    expect(screen.getByText("Numbers and charts")).toBeVisible();
   });
 });
 
@@ -328,7 +379,7 @@ describe("activity", () => {
     ]);
     const gap = makePack();
     const convId = useConversations.getState().newPackConversation(gap.id);
-    await runPackTurn(gap, convId, "go", { trigger: "chat" });
+    await runPackTurn(gap, convId, "go", { trigger: "chat", collaborate: true });
     const groups = new Set(useRuns.getState().runs.map((r) => r.group));
     expect(groups.size).toBe(1);
     expect([...groups][0]).toBeTruthy();
@@ -376,7 +427,7 @@ describe("speed", () => {
     });
     try {
       const convId = useConversations.getState().newPackConversation(gap.id);
-      const result = await runPackTurn(gap, convId, "go", { trigger: "chat" });
+      const result = await runPackTurn(gap, convId, "go", { trigger: "chat", collaborate: true });
       expect(result.text).toBe("Both answered.");
       expect(started).toBe(2);
     } finally {

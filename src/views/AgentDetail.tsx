@@ -1,120 +1,127 @@
-import { useState, type ComponentType } from "react";
+import { lazy, Suspense, useState, type ComponentType } from "react";
 import { BotFace } from "@/components/BotFace";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useGaps } from "@/stores/gaps";
 import type { Agent } from "@/types/domain";
-import { Button, EmptyState, StatusDot, Tabs } from "@/components/ui";
+import { Button, EmptyState, Spinner, Tabs } from "@/components/ui";
 import { PageBody } from "@/components/Shell";
 import { Icon } from "@/components/Icon";
+import { isRestricted } from "@/lib/agentPermissions";
 import { Chat } from "./agent/Chat";
-import { ConfigTab } from "./agent/ConfigTab";
-import { SkillsTab } from "./agent/SkillsTab";
-import { KnowledgeTab } from "./agent/KnowledgeTab";
-import { LogsTab } from "./agent/LogsTab";
 
-/**
- * One tab per question: talk to it, how it's set up, what it can do (built-in
- * skills and connected services together), what it knows (documents and
- * memory), and what it has done. Reaching it from a phone lives on the Remote
- * page, with every other agent's — the header links there.
- */
-type Tab = "chat" | "config" | "skills" | "knowledge" | "logs";
-/** Adding a tab is one entry here plus its component in ./agent. */
+const ConfigTab = lazy(() => import("./agent/ConfigTab").then((m) => ({ default: m.ConfigTab })));
+const SkillsTab = lazy(() => import("./agent/SkillsTab").then((m) => ({ default: m.SkillsTab })));
+const KnowledgeTab = lazy(() => import("./agent/KnowledgeTab").then((m) => ({ default: m.KnowledgeTab })));
+const LogsTab = lazy(() => import("./agent/LogsTab").then((m) => ({ default: m.LogsTab })));
+const PermissionsTab = lazy(() => import("./agent/PermissionsTab").then((m) => ({ default: m.PermissionsTab })));
+type Tab = "config" | "skills" | "permissions" | "knowledge" | "logs";
 const TABS: { id: Tab; label: string; icon: string; Body: ComponentType<{ agent: Agent }> }[] = [
-  { id: "chat", label: "Chat", icon: "message", Body: Chat },
-  { id: "config", label: "Setup", icon: "settings", Body: ConfigTab },
-  { id: "skills", label: "Skills", icon: "bolt", Body: SkillsTab },
+  { id: "config", label: "About", icon: "settings", Body: ConfigTab },
+  { id: "skills", label: "Abilities", icon: "bolt", Body: SkillsTab },
+  { id: "permissions", label: "Permissions", icon: "shield", Body: PermissionsTab },
   { id: "knowledge", label: "Knowledge", icon: "book", Body: KnowledgeTab },
   { id: "logs", label: "Activity", icon: "activity", Body: LogsTab },
 ];
 
 export function AgentDetailView() {
   const { id = "" } = useParams();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
-  // Two selectors, each returning a stable store object (a combined
-  // { gap, agent } would be a new object every render).
+  const { state } = useLocation();
   const agent = useGaps((s) => s.findAgent(id)?.agent);
   const gap = useGaps((s) => s.findAgent(id)?.gap);
   const updateAgent = useGaps((s) => s.updateAgent);
-  const [tab, setTab] = useState<Tab>("chat");
-
-  if (!agent || !gap) {
+  const requestedTab = TABS.find((item) => item.id === params.get("tab"))?.id;
+  const [customize, setCustomize] = useState(!!requestedTab);
+  const [tab, setTab] = useState<Tab>(requestedTab ?? "config");
+  if (!agent || !gap)
     return (
       <PageBody>
         <EmptyState
           icon="agents"
-          title="Agent not found"
-          action={<Button onClick={() => navigate("/agents")}>Back to agents</Button>}
+          title="Assistant not found"
+          action={<Button onClick={() => navigate("/agents")}>Back to chats</Button>}
         />
       </PageBody>
     );
-  }
-  const bots = agent.channels.filter((c) => (c.kind === "telegram" || c.kind === "discord") && c.token).length;
-  const tabs = TABS.map(({ Body: _, ...t }) =>
-    t.id === "skills" ? { ...t, count: agent.skills.length + agent.connectors.length } : t,
+  const restricted = isRestricted(agent);
+  const tabs = TABS.filter((item) =>
+    restricted ? item.id !== "skills" && item.id !== "knowledge" : item.id !== "permissions",
   );
-  const Body = TABS.find((t) => t.id === tab)!.Body;
-  const paused = agent.status === "paused";
-
+  const selected = tabs.find((item) => item.id === tab) ?? tabs[0];
+  const Body = selected.Body;
+  const groupPath = `/agents/pack/${gap.id}`;
+  const fromGroup =
+    typeof state?.fromGroup === "string" &&
+    (state.fromGroup === groupPath || state.fromGroup.startsWith(`${groupPath}?chat=`))
+      ? state.fromGroup
+      : null;
   return (
     <div className="flex h-screen flex-col">
-      {/* Header */}
-      <div className="border-b border-border bg-bg/85 px-6 backdrop-blur" data-tauri-drag-region>
-        <div className="flex min-h-[56px] items-center gap-3 py-3">
-          <Link to="/agents" className="btn-ghost h-7 w-7 px-0" aria-label="Back to agents" title="Agents">
-            <Icon name="chevron" size={16} className="rotate-180" />
-          </Link>
-          <BotFace name={agent.name} size={34} />
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-semibold tracking-tight">{agent.name}</h1>
-            <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
-              <span className="truncate">{agent.role}</span>
-              <span>·</span>
-              <Link to={`/gaps/${gap.id}`} className="truncate hover:text-ink">
-                {gap.name}
-              </Link>
-            </div>
-          </div>
+      <div className="border-b border-border bg-bg px-5 lg:px-7" data-tauri-drag-region>
+        <div className="flex min-h-[80px] items-center gap-3 py-3">
           <Link
-            to={`/remote?agent=${agent.id}`}
-            className="btn-outline gap-2"
-            title={
-              bots ? "Reachable from your phone — manage on the Remote page" : "Set up phone access on the Remote page"
-            }
+            to={fromGroup ?? "/agents"}
+            className="btn-ghost h-9 w-9 px-0"
+            aria-label={fromGroup ? "Back to group chat" : "Back to chats"}
+            title={fromGroup ? `Back to ${gap.name}` : "Back to chats"}
           >
-            <Icon name="phone" size={14} className={bots ? "text-success" : "text-ink-3"} />
-            {bots ? "On your phone" : "Add to phone"}
+            <Icon name="chevron" size={18} className="rotate-180" />
           </Link>
-          <button
-            role="switch"
-            aria-checked={!paused}
-            onClick={() => updateAgent(agent.id, { status: paused ? "active" : "paused" })}
-            title={
-              paused
-                ? "Paused: schedules don't run and phone messages are declined"
-                : "Active: runs its schedules and answers your phone"
-            }
-            className="btn-outline gap-2"
-          >
-            <StatusDot status={agent.status} pulse={!paused && bots > 0} />
-            {paused ? "Paused" : "Active"}
-          </button>
-        </div>
-        <Tabs tabs={tabs} value={tab} onChange={setTab} className="-mb-px" />
-      </div>
-
-      {/* Body */}
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {tab === "chat" ? (
-          <Body agent={agent} />
-        ) : (
-          <div className="h-full overflow-y-auto">
-            <div className="mx-auto w-full max-w-3xl px-8 py-6">
-              <Body agent={agent} />
-            </div>
+          <BotFace name={agent.name} size={38} />
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-base font-semibold">{agent.name}</h1>
+            <p className="mt-0.5 truncate text-sm text-ink-3">{agent.role}</p>
+            {fromGroup && (
+              <Link to={fromGroup} className="inline-block max-w-full truncate text-xs text-brand hover:underline">
+                Back to {gap.name}
+              </Link>
+            )}
           </div>
-        )}
+          <Button
+            variant={customize ? "primary" : "ghost"}
+            icon={customize ? "message" : "settings"}
+            onClick={() => setCustomize(!customize)}
+          >
+            {customize ? "Back to chat" : "Customize"}
+          </Button>
+        </div>
+        {customize && <Tabs tabs={tabs} value={selected.id} onChange={setTab} className="-mb-px" />}
       </div>
+      <div className={customize ? "hidden" : "min-h-0 flex-1 overflow-hidden"}>
+        <Chat
+          key={`${agent.id}:${params.get("chat") ?? ""}`}
+          agent={agent}
+          initialConversationId={params.get("chat") ?? undefined}
+        />
+      </div>
+      {customize && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-3xl space-y-6 px-6 py-6">
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-surface p-4">
+              <Link to={`/remote?agent=${agent.id}`} className="btn-outline">
+                <Icon name="phone" size={15} />
+                Phone access
+              </Link>
+              <Link to={`/gaps/${gap.id}`} className="btn-ghost">
+                Manage pack
+              </Link>
+              <button
+                role="switch"
+                aria-label="Run automatically"
+                aria-checked={agent.status !== "paused"}
+                onClick={() => updateAgent(agent.id, { status: agent.status === "paused" ? "active" : "paused" })}
+                className="btn-ghost ml-auto"
+              >
+                {agent.status === "paused" ? "Automation paused" : "Automation active"}
+              </button>
+            </div>
+            <Suspense fallback={<Spinner label="Loading customization" />}>
+              <Body key={`${agent.id}:${selected.id}`} agent={agent} />
+            </Suspense>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

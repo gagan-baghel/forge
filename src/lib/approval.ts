@@ -27,6 +27,8 @@ export interface ChannelRef {
   chatId: string;
   /** `${agentId}__${channelId}` — identifies the bot. */
   key: string;
+  /** Exact paired account that may answer this request. */
+  senderId?: string;
   /** Approvals for this turn go to the phone instead of the desktop. */
   remote: boolean;
 }
@@ -51,6 +53,12 @@ export interface ApprovalRequest {
   body: string;
   turn?: TurnState;
   channel?: ChannelRef;
+  agentId?: string;
+  /** Require a one-time decision, even if this chat is trusted. */
+  fresh?: boolean;
+  /** For non-computer actions that may be approved in their paired origin chat. */
+  allowPairedChat?: boolean;
+  confirmLabel?: string;
 }
 
 type DialogApprover = (opts: ConfirmOptions) => Promise<ApprovalResult>;
@@ -71,6 +79,7 @@ export const UNTRUSTED_WARNING =
 
 let dialogApprover: DialogApprover | null = null;
 let remoteApprover: RemoteApprover | null = null;
+let approvalRecipient: ((agentId: string) => ChannelRef | undefined) | null = null;
 /**
  * The dialog shows one prompt at a time, and a second one opened over it
  * silently orphaned the first (it hung until its timeout). Prompts that arrive
@@ -87,11 +96,20 @@ export function setRemoteApprover(fn: RemoteApprover | null): void {
   remoteApprover = fn;
 }
 
+export function setApprovalRecipient(fn: ((agentId: string) => ChannelRef | undefined) | null): void {
+  approvalRecipient = fn;
+}
+
 /** Ask a human to approve one action. */
 export async function approve(req: ApprovalRequest): Promise<ApprovalResult> {
-  if (req.channel?.remote && remoteApprover) {
-    return remoteApprover({ ...req, channel: req.channel });
-  }
+  const channel = req.channel
+    ? req.channel.remote || (req.allowPairedChat && req.channel.senderId)
+      ? req.channel
+      : undefined
+    : req.agentId
+      ? approvalRecipient?.(req.agentId)
+      : undefined;
+  if (channel) return remoteApprover ? remoteApprover({ ...req, channel, fresh: req.fresh || !req.channel }) : "denied";
   const ask = dialogApprover;
   if (!ask) return "denied";
   const warning = req.turn?.untrusted ? `\n\n${UNTRUSTED_WARNING}` : "";
@@ -99,7 +117,7 @@ export async function approve(req: ApprovalRequest): Promise<ApprovalResult> {
     ask({
       title: req.title,
       body: req.body + warning,
-      confirmLabel: "Run",
+      confirmLabel: req.confirmLabel ?? "Run",
       cancelLabel: "Deny",
       danger: true,
       timeoutMs: APPROVAL_TIMEOUT_MS,

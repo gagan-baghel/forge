@@ -18,6 +18,7 @@ import { useRuns } from "@/stores/runs";
 import { useSettings } from "@/stores/settings";
 import { classifyError, errorMessage, isAbortError } from "./runError";
 import { logger } from "./log";
+import { runtimeFor } from "./agentPermissions";
 
 const log = logger("runs");
 
@@ -46,7 +47,7 @@ export async function recordRun(
     trigger,
     // Recorded here so no call site can forget them.
     model: agent.model,
-    runtime: agent.runtime ?? useSettings.getState().runtime,
+    runtime: runtimeFor(agent, useSettings.getState().runtime),
     ...(opts.group ? { group: opts.group } : {}),
   });
 
@@ -68,6 +69,9 @@ export async function recordRun(
       tokensOut: result.outputTokens,
       costUsd: result.costUsd,
       summary: (opts.summary ?? ((r) => r.text.slice(0, 80)))(result),
+      ...(trigger === "schedule" && result.text.trim()
+        ? { routineOutput: result.text.length > 8000 ? result.text.slice(0, 8000) + "…" : result.text }
+        : {}),
     });
     return result;
   } catch (err) {

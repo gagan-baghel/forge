@@ -85,7 +85,7 @@ export function TerminalView() {
 
   return (
     <div className="flex h-screen flex-col">
-      <PageHeader title="Terminal" subtitle="A real shell, scoped to your machine" />
+      <PageHeader title="Terminal" subtitle="Run commands on this computer." />
       {desktop ? (
         <div ref={ref} className="min-h-0 flex-1 overflow-hidden bg-bg px-4 py-3" />
       ) : (
@@ -94,7 +94,7 @@ export function TerminalView() {
             <EmptyState
               icon="terminal"
               title="Terminal needs the desktop app"
-              body="The terminal spawns a real shell process on your machine, which isn't available in the web build. Run `pnpm desktop` to launch Forge natively."
+              body="Open the Forge desktop app to use your terminal."
             />
           </Card>
         </PageBody>

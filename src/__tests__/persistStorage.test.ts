@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { deferredStorage, discardPendingWrites, flushPendingWrites } from "@/lib/persistStorage";
+import { deferredStorage, discardPendingWrites, flushPendingWrites, getSaveFailed } from "@/lib/persistStorage";
 
 const storage = deferredStorage<{ n: number }>();
 const value = (n: number) => ({ state: { n }, version: 0 });
@@ -36,5 +36,30 @@ describe("deferredStorage", () => {
     storage.setItem("k", value(2));
     flushPendingWrites();
     expect(localStorage.getItem("k")).toBe("restored");
+  });
+});
+
+describe("save recovery", () => {
+  it("checkpoints continuously streaming edits instead of waiting forever for quiet", () => {
+    vi.useFakeTimers();
+    for (let i = 0; i < 20; i++) {
+      storage.setItem("k", value(i));
+      vi.advanceTimersByTime(100);
+    }
+    expect(JSON.parse(localStorage.getItem("k")!).state.n).toBe(19);
+  });
+
+  it("keeps a failed write available for retry and clears the warning after recovery", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    storage.setItem("k", value(42));
+    flushPendingWrites();
+    expect(getSaveFailed()).toBe(true);
+    expect(storage.getItem("k")).toEqual(value(42));
+    spy.mockRestore();
+    flushPendingWrites();
+    expect(getSaveFailed()).toBe(false);
+    expect(JSON.parse(localStorage.getItem("k")!).state.n).toBe(42);
   });
 });

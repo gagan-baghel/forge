@@ -16,6 +16,7 @@ interface RunStore {
       costUsd: number;
       errorKind?: Run["errorKind"];
       summary?: string;
+      routineOutput?: string;
     },
   ) => void;
   clear: () => void;

@@ -59,10 +59,10 @@ export function CommandPalette() {
       setOpen(false);
     };
     const nav: Command[] = [
-      { id: "home", label: "Workbench", icon: "home", run: go("/") },
-      { id: "agents", label: "Agents", icon: "agents", run: go("/agents") },
+      { id: "home", label: "Home", icon: "home", run: go("/") },
+      { id: "agents", label: "Chats", icon: "agents", run: go("/agents") },
       { id: "gaps", label: "Packs", icon: "grid", run: go("/gaps") },
-      { id: "marketplace", label: "Marketplace", icon: "store", run: go("/marketplace") },
+      { id: "marketplace", label: "Explore", icon: "store", run: go("/marketplace") },
       { id: "workshop", label: "Build a pack", icon: "hammer", run: go("/workshop") },
       { id: "architect", label: "Describe a pack to the Architect", icon: "spark", run: go("/architect") },
       { id: "knowledge", label: "Knowledge · documents", icon: "book", run: go("/knowledge") },
@@ -70,7 +70,7 @@ export function CommandPalette() {
       { id: "schedules", label: "Schedules", icon: "clock", run: go("/schedules") },
       { id: "runs", label: "Activity · runs", icon: "activity", run: go("/runs") },
       { id: "observability", label: "Activity · insights", icon: "chart", run: go("/observability") },
-      { id: "remote", label: "Remote", icon: "phone", run: go("/remote") },
+      { id: "remote", label: "Phone access", icon: "phone", run: go("/remote") },
       { id: "terminal", label: "Terminal", icon: "terminal", run: go("/terminal") },
       { id: "settings", label: "Settings", icon: "settings", run: go("/settings") },
     ];

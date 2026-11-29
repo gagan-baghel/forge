@@ -7,6 +7,7 @@ import { mockStreamingFetch, textTurn, toolTurn } from "@/test/mockClaude";
 import { useGaps } from "@/stores/gaps";
 import { useSettings } from "@/stores/settings";
 import { useRuns } from "@/stores/runs";
+import { useConversations } from "@/stores/conversations";
 
 function makeAgent() {
   const gap = useGaps.getState().createGap({ name: "Pack", description: "" });
@@ -19,6 +20,25 @@ beforeEach(() => {
 });
 
 describe("agent chat (end to end)", () => {
+  it("retries an unanswered request in place and preserves a newer draft", async () => {
+    const fetch = mockStreamingFetch([textTurn("Recovered response")]);
+    fetch.mockResolvedValueOnce(new Response("Request rejected", { status: 400 }));
+    const user = userEvent.setup();
+    render(<Chat agent={makeAgent()} />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.type(box, "Please summarize this{Enter}");
+    expect(await screen.findByText(/Something went wrong/)).toBeVisible();
+    await user.type(box, "A different draft");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Recovered response")).toBeVisible();
+    expect(useConversations.getState().conversations[0].messages.map((message) => message.content)).toEqual([
+      "Please summarize this",
+      "Recovered response",
+    ]);
+    expect(box).toHaveValue("A different draft");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("sends a message and streams an assistant reply, recording a run", async () => {
     mockStreamingFetch([textTurn("The answer is 42.", 20, 9)]);
     const agent = makeAgent();

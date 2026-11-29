@@ -21,6 +21,7 @@ export interface PendingRemoteApproval {
   title: string;
   body: string;
   createdAt: number;
+  fresh?: boolean;
 }
 
 export interface RemoteActivity {

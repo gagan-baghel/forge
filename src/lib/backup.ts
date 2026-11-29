@@ -12,8 +12,9 @@
 import type { Gap } from "@/types/domain";
 import { stripSecrets as stripGapSecrets } from "./gapfile";
 import { normalizeGap } from "./gapSchema";
-import { discardPendingWrites, flushPendingWrites } from "./persistStorage";
+import { discardPendingWrites, flushPendingWrites, pendingWriteSnapshot } from "./persistStorage";
 import { InvalidPayload } from "./validate";
+import { GITHUB_PERMISSION_STORAGE } from "@/stores/githubPermissions";
 
 /** A persisted channel or connector, as raw JSON: only its id is relied on. */
 type Stored = { id: string } & Record<string, unknown>;
@@ -92,11 +93,18 @@ export function collectBackup(store: Storage = localStorage): Record<string, str
   const data: Record<string, string> = {};
   for (let i = 0; i < store.length; i++) {
     const key = store.key(i)!;
-    if (!isForgeKey(key)) continue;
+    if (!isForgeKey(key) || key === GITHUB_PERMISSION_STORAGE) continue;
     const value = store.getItem(key);
     if (value === null) continue;
     const safe = stripSecrets(key, value);
     if (safe) data[key] = safe;
+  }
+  if (store === localStorage) {
+    for (const [key, value] of Object.entries(pendingWriteSnapshot())) {
+      if (!isForgeKey(key) || key === GITHUB_PERMISSION_STORAGE) continue;
+      const safe = stripSecrets(key, value);
+      if (safe) data[key] = safe;
+    }
   }
   return data;
 }
@@ -113,7 +121,7 @@ export function validateBackup(data: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(data)) {
     // Only Forge's own keys: a backup must not plant anything else in storage.
-    if (!isForgeKey(key)) continue;
+    if (!isForgeKey(key) || key === GITHUB_PERMISSION_STORAGE) continue;
     if (typeof value !== "string") throw new InvalidPayload(`Backup entry ${key} is not text.`);
     out[key] = value;
   }
