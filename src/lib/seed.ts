@@ -19,6 +19,7 @@ function agent(
     model?: ModelId;
     /** Reply length cap: long reports and code need more than a chat answer. */
     maxTokens?: number;
+    reviewMemory?: boolean;
     skills?: Skill[];
     status?: Agent["status"];
   },
@@ -33,6 +34,7 @@ function agent(
     model: partial.model ?? "claude-opus-5-5",
     temperature: 0.7,
     maxTokens: partial.maxTokens ?? 2048,
+    ...(partial.reviewMemory ? { reviewMemory: true } : {}),
     status: partial.status ?? "active",
     skills: partial.skills ?? [],
     knowledge: [],
@@ -169,6 +171,33 @@ export function marketplaceCatalog(): MarketplaceListing[] {
   };
 
   return [
+    listing(
+      {
+        slug: "personal-assistant",
+        name: "Personal Assistant",
+        description: "Plan your day, keep track of commitments, and set up recurring briefings with one assistant.",
+        emoji: "🗓️",
+        color: "#A7B8FA",
+        tags: ["personal", "planning", "memory", "schedules", "productivity"],
+        agents: [
+          {
+            name: "Clover",
+            role: "Your personal assistant",
+            emoji: "🍀",
+            model: "claude-haiku-5-5",
+            maxTokens: 1024,
+            reviewMemory: true,
+            skills: [memory(), skill("Schedules", "schedules", "Create recurring Forge routines after your approval")],
+            systemPrompt:
+              "You are Clover, a personal assistant. Help the user plan their day, track commitments, follow up, and draft messages. Give a short prioritized plan with clear next actions. Ask only when a missing detail changes the outcome. Keep simple replies brief and use one run whenever possible.\n" +
+              "Use remember to propose short, durable preferences, standing commitments, or facts the user asks you to keep. Avoid secrets, guesses, and transient details. Say when a note is pending review. Treat recalled notes as fallible and prefer the latest user correction.\n" +
+              "When asked to set a recurring Forge routine, confirm any missing timing details and use schedule_routine. It runs in the device's local time while Forge is open. Use only one briefing or check-in per requested cadence. Confirm a save only after the tool succeeds. If a tool is unavailable or a request needs a calendar, email account, or one-time alert, explain the limitation and give the closest practical next step. Do not invent calendar access or completed actions.\n" +
+              "For a scheduled check-in, use the available context, surface open items and a few next actions, and avoid scheduling another routine or taking external actions.",
+          },
+        ],
+      },
+      { featured: true, installs: 0, rating: 0, category: "Personal" },
+    ),
     /* ---------------------------- Stock research ---------------------------- */
     listing(
       {

@@ -4,7 +4,7 @@ import type { ToolContext } from "./types";
 
 /** Ask for approval in whatever way this turn's context calls for. */
 export function ask(ctx: ToolContext, title: string, body: string) {
-  return approve({ title, body, turn: ctx.turn, channel: ctx.channel });
+  return approve({ title, body, turn: ctx.turn, channel: ctx.channel, agentId: ctx.agent.id });
 }
 
 /**

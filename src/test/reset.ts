@@ -4,6 +4,7 @@ import { useRuns } from "@/stores/runs";
 import { useSettings } from "@/stores/settings";
 import { useMemory } from "@/stores/memory";
 import { useRoutines } from "@/stores/routines";
+import { useGitHubPermissions } from "@/stores/githubPermissions";
 
 /** Reset all persisted Zustand stores to a clean slate between tests. */
 export function resetStores() {
@@ -11,7 +12,8 @@ export function resetStores() {
   useConversations.setState({ conversations: [] });
   useRuns.setState({ runs: [] });
   useMemory.setState({ notes: [] });
-  useRoutines.setState({ routines: [] });
+  useRoutines.setState({ routines: [], running: {} });
+  useGitHubPermissions.setState({ grants: {} });
   useSettings.setState({
     apiKey: "",
     ccToken: "",

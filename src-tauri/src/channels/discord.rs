@@ -4,8 +4,8 @@ use super::files::{build_multipart, read_file_capped};
 use super::*;
 
 /// Start polling a Discord channel with a bot token. Only messages posted
-/// after the poller starts are delivered (no history replay). `trigger` is
-/// "all" or "mention" (only messages that @mention the bot).
+/// after the poller starts are delivered (no history replay). The webview
+/// applies the current reply preference after handling approval commands.
 #[tauri::command]
 pub async fn discord_start(
     app: tauri::AppHandle,
@@ -13,7 +13,6 @@ pub async fn discord_start(
     channel_id: String,
     token: String,
     discord_channel_id: String,
-    trigger: String,
 ) -> Result<BotInfo, String> {
     if token.trim().is_empty() {
         return Err("Missing Discord bot token.".into());
@@ -100,7 +99,7 @@ pub async fn discord_start(
                         last_id = id;
                     }
                 }
-                if let Some(inbound) = discord_inbound(&channel_id, &discord_channel_id, &bot_id, &trigger, msg) {
+                if let Some(inbound) = discord_inbound(&channel_id, &discord_channel_id, &bot_id, msg) {
                     let _ = app.emit("channel://message", inbound);
                 }
             }
@@ -114,27 +113,21 @@ fn discord_inbound(
     channel_id: &str,
     discord_channel_id: &str,
     bot_id: &str,
-    trigger: &str,
     msg: &serde_json::Value,
 ) -> Option<InboundMessage> {
     // Never react to bots (including ourselves) — avoids reply loops.
     if msg["author"]["bot"].as_bool() == Some(true) {
         return None;
     }
-    if trigger == "mention" {
-        let mentioned = msg["mentions"]
-            .as_array()
-            .map(|a| a.iter().any(|u| u["id"].as_str() == Some(bot_id)))
-            .unwrap_or(false);
-        if !mentioned {
-            return None;
-        }
-    }
+    let mentioned = msg["mentions"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|user| user["id"].as_str() == Some(bot_id)));
     // Strip the bot's own mention so the agent sees just the request.
     let text = msg["content"]
         .as_str()
         .unwrap_or("")
         .replace(&format!("<@{bot_id}>"), "")
+        .replace(&format!("<@!{bot_id}>"), "")
         .trim()
         .to_string();
     let files: Vec<FileRef> = msg["attachments"]
@@ -160,6 +153,7 @@ fn discord_inbound(
         from: msg["author"]["username"].as_str().unwrap_or("user").into(),
         text,
         kind: "message".into(),
+        mentioned: Some(mentioned),
         files,
     })
 }
@@ -175,7 +169,7 @@ pub async fn discord_send_bot(token: String, channel_id: String, text: String) -
             let resp = agent
                 .post(&format!("{}/channels/{channel_id}/messages", discord_api()))
                 .set("Authorization", &format!("Bot {}", token.trim()))
-                .send_json(ureq::json!({ "content": chunk }))
+                .send_json(ureq::json!({ "content": chunk, "allowed_mentions": { "parse": [] } }))
                 .map_err(|e| format!("discord send failed: {e}"))?;
             let json: serde_json::Value =
                 serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or_default();
@@ -229,7 +223,7 @@ mod tests {
     #[test]
     fn discord_ignores_bots_and_strips_the_bot_mention() {
         let bot = serde_json::json!({ "author": { "id": "1", "bot": true }, "content": "hi" });
-        assert!(discord_inbound("c", "ch", "B", "all", &bot).is_none());
+        assert!(discord_inbound("c", "ch", "B", &bot).is_none());
 
         let human = serde_json::json!({
             "author": { "id": "42", "username": "g" },
@@ -237,10 +231,14 @@ mod tests {
             "mentions": [{ "id": "B" }],
             "attachments": []
         });
-        let m = discord_inbound("c", "ch", "B", "mention", &human).unwrap();
+        let m = discord_inbound("c", "ch", "B", &human).unwrap();
         assert_eq!((m.text.as_str(), m.sender_id.as_str()), ("open my notes", "42"));
 
         let unmentioned = serde_json::json!({ "author": { "id": "42" }, "content": "hi", "mentions": [] });
-        assert!(discord_inbound("c", "ch", "B", "mention", &unmentioned).is_none());
+        assert_eq!(m.mentioned, Some(true));
+        assert_eq!(
+            discord_inbound("c", "ch", "B", &unmentioned).unwrap().mentioned,
+            Some(false)
+        );
     }
 }

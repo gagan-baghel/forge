@@ -46,6 +46,8 @@ struct InboundMessage {
     /// "message" for a normal message, "callback" for a Telegram button press.
     kind: String,
     files: Vec<FileRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mentioned: Option<bool>,
 }
 
 fn ureq_agent() -> ureq::Agent {

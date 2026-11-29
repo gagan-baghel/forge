@@ -20,6 +20,10 @@ export interface ClaudeCodeInfo {
   path: string;
 }
 
+export async function detectCodex(): Promise<{ available: boolean; signed_in: boolean }> {
+  return invoke<{ available: boolean; signed_in: boolean }>("codex_cli_detect");
+}
+
 /** Probe whether the Claude Code CLI is installed and runnable. */
 export async function detectClaudeCode(): Promise<ClaudeCodeInfo> {
   if (!isDesktop()) return { available: false, version: "", path: "" };
@@ -102,6 +106,7 @@ type CcEvent =
     };
 
 export interface ClaudeCodeRequest {
+  provider?: "codex";
   model: string;
   system: string;
   /** The latest user message (CLI keeps prior context via the session). */
@@ -143,7 +148,7 @@ export interface ClaudeCodeResult {
 /** Run one turn through the CLI, streaming text deltas. */
 export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCallbacks): Promise<ClaudeCodeResult> {
   if (!isDesktop()) {
-    throw new Error("Claude Code runtime needs the desktop app (the CLI runs on your machine).");
+    throw new Error(`${req.provider === "codex" ? "Codex" : "Claude Code"} needs the Forge desktop app.`);
   }
   const { listen } = await import("@tauri-apps/api/event");
   const runId = nanoid(10);
@@ -197,7 +202,7 @@ export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCal
             settled = true;
             cleanup();
             if (ev.error) {
-              reject(new Error(friendlyCcError(ev.error)));
+              reject(new Error(req.provider === "codex" ? ev.error : friendlyCcError(ev.error)));
             } else {
               resolve({
                 text: ev.text,
@@ -213,6 +218,12 @@ export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCal
         unlisten = un;
         if (cb.signal?.aborted) return onAbort();
         cb.signal?.addEventListener("abort", onAbort);
+        const bridgeTools =
+          req.bridge?.defs.map((d) => ({ name: d.name, description: d.description, inputSchema: d.input_schema })) ??
+          null;
+        if (req.provider === "codex") {
+          return invoke("codex_cli_run", { runId, system: req.system, prompt: req.prompt, bridgeTools });
+        }
         // The in-app sign-in token (when present) authenticates every run,
         // independent of the CLI's own keychain session.
         const ccToken = useSettings.getState().ccToken;
@@ -229,9 +240,7 @@ export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCal
           mcpConfig: req.mcpConfig ?? null,
           env: Object.keys(env).length > 0 ? env : null,
           disallowedTools: req.disallowedTools?.length ? req.disallowedTools : null,
-          bridgeTools: req.bridge
-            ? req.bridge.defs.map((d) => ({ name: d.name, description: d.description, inputSchema: d.input_schema }))
-            : null,
+          bridgeTools,
           approvals: req.bridge?.approvals ?? false,
         });
       })

@@ -28,7 +28,16 @@ const MAX_ITEMS = 200;
 const MAX_DOC_CHARS = 5_000_000;
 const DEFAULT_MODEL = MODELS[0].id;
 
-const SKILL_KINDS: Skill["kind"][] = ["web_search", "code", "files", "http", "memory", "computer", "custom"];
+const SKILL_KINDS: Skill["kind"][] = [
+  "web_search",
+  "code",
+  "files",
+  "http",
+  "memory",
+  "schedules",
+  "computer",
+  "custom",
+];
 const PROVIDERS: Connector["provider"][] = ["slack", "github", "gmail", "notion", "linear", "google_drive", "custom"];
 const CHANNEL_KINDS: Channel["kind"][] = ["telegram", "discord", "slack", "web"];
 
@@ -156,7 +165,8 @@ function agent(raw: unknown, field: string, gapId: string): Agent {
     emoji: str(a.emoji, `${field}.emoji`, "🤖", 16),
     systemPrompt: str(a.systemPrompt, `${field}.systemPrompt`, "You are a helpful assistant."),
     model: knownModel(a.model),
-    runtime: a.runtime === "api" || a.runtime === "claude-code" ? a.runtime : undefined,
+    runtime: a.runtime === "api" || a.runtime === "claude-code" || a.runtime === "codex" ? a.runtime : undefined,
+    execution: a.execution === "restricted" ? "restricted" : undefined,
     reviewMemory: a.reviewMemory === true ? true : undefined,
     temperature: num(a.temperature, 0.7, 0, 1),
     maxTokens: Math.round(num(a.maxTokens, 2048, 1, 128_000)),

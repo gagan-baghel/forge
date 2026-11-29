@@ -29,7 +29,7 @@ export function CredentialsForm({
             <code className="font-mono text-xs">/newbot</code>) and paste the token it gives you.
           </>
         ) : (
-          <>Paste a Discord bot token and the ID of the channel it should listen in. The guide (ⓘ) walks through it.</>
+          <>Paste your Discord bot token and the ID of the channel it should listen in.</>
         )}
       </p>
       <div className={clsx("grid gap-3", kind === "discord" && "sm:grid-cols-2")}>

@@ -6,6 +6,7 @@ import { useGaps } from "@/stores/gaps";
 import { useMemory, type MemoryOwner } from "@/stores/memory";
 import { extractText, KNOWLEDGE_ACCEPT, ExtractError } from "@/lib/extractText";
 import { prepareDoc } from "@/lib/knowledge";
+import { isRestricted } from "@/lib/agentPermissions";
 
 /**
  * Who gets the item, encoded as `pack:<id>` (shared by every agent in the
@@ -19,30 +20,33 @@ const parseTarget = (t: Target): MemoryOwner | undefined =>
 function TargetPicker({ value, onChange }: { value: Target; onChange: (t: Target) => void }) {
   const gaps = useGaps((s) => s.gaps);
   return (
-    <Field
-      label="Who it's for"
-      hint="Pack items are shared by every agent in the pack; agent items stay with that agent."
-    >
+    <Field label="Who can use it?">
       <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
-        {gaps.map((g) => (
-          <optgroup key={g.id} label={g.name}>
-            <option value={`pack:${g.id}`}>Whole pack — shared with all {g.agents.length} agents</option>
-            {g.agents.map((a) => (
-              <option key={a.id} value={`agent:${a.id}`}>
-                {a.name} only — {a.role}
+        {gaps
+          .filter((g) => g.agents.some((agent) => !isRestricted(agent)))
+          .map((g) => (
+            <optgroup key={g.id} label={g.name}>
+              <option value={`pack:${g.id}`}>
+                {g.agents.some(isRestricted) ? "General assistants in" : "Everyone in"} {g.name}
               </option>
-            ))}
-          </optgroup>
-        ))}
+              {g.agents
+                .filter((agent) => !isRestricted(agent))
+                .map((a) => (
+                  <option key={a.id} value={`agent:${a.id}`}>
+                    {a.name} only
+                  </option>
+                ))}
+            </optgroup>
+          ))}
       </select>
     </Field>
   );
 }
 
 function useInitialTarget(agentId?: string, gapId?: string): Target {
-  const first = useGaps((s) => s.gaps[0]?.id ?? "");
+  const first = useGaps((s) => s.gaps.find((gap) => gap.agents.some((agent) => !isRestricted(agent)))?.id);
   if (agentId) return `agent:${agentId}`;
-  return `pack:${gapId ?? first}`;
+  return gapId || first ? `pack:${gapId ?? first}` : "";
 }
 
 /* ------------------------------- Documents ------------------------------- */
@@ -72,7 +76,19 @@ export function AddDocumentButton({
   );
 }
 
-function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapId?: string; onClose: () => void }) {
+export function AddDocumentDialog({
+  agentId,
+  gapId,
+  audience,
+  onSave,
+  onClose,
+}: {
+  agentId?: string;
+  gapId?: string;
+  audience?: string;
+  onSave?: () => void;
+  onClose: () => void;
+}) {
   const addAgentDoc = useGaps((s) => s.addKnowledge);
   const addPackDoc = useGaps((s) => s.addPackKnowledge);
   const [target, setTarget] = useState(useInitialTarget(agentId, gapId));
@@ -82,6 +98,7 @@ function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapI
     const o = parseTarget(t);
     if (o && "gapId" in o) addPackDoc(o.gapId, doc);
     else if (o) addAgentDoc(o.agentId, doc);
+    onSave?.();
   };
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -90,7 +107,7 @@ function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapI
   const [drag, setDrag] = useState(false);
 
   const addFiles = async (files: File[]) => {
-    if (!files.length || !target) return;
+    if (!files.length || !target || busy) return;
     setBusy(true);
     setError("");
     const failed: string[] = [];
@@ -114,9 +131,21 @@ function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapI
   };
 
   return (
-    <Modal open onClose={onClose} title="Add document" width={560}>
+    <Modal
+      open
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      title="Add document"
+      width={560}
+    >
       <div className="space-y-4">
         {!agentId && !gapId && <TargetPicker value={target} onChange={setTarget} />}
+        {audience && (
+          <p className="text-sm text-ink-2">
+            Available to <strong>{audience}</strong> in future chats.
+          </p>
+        )}
 
         <label
           onDragOver={(e) => {
@@ -130,7 +159,7 @@ function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapI
             void addFiles([...e.dataTransfer.files]);
           }}
           className={clsx(
-            "flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed px-4 py-7 text-center transition-colors",
+            "flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed px-4 py-7 text-center transition-colors focus-within:ring-2 focus-within:ring-brand",
             drag ? "border-brand bg-brand/5" : "border-border-strong hover:border-ink-3",
           )}
         >
@@ -140,7 +169,8 @@ function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapI
           <input
             type="file"
             multiple
-            hidden
+            className="sr-only"
+            aria-label="Choose documents"
             accept={KNOWLEDGE_ACCEPT}
             disabled={busy}
             onChange={(e) => {
@@ -179,8 +209,10 @@ function AddDocumentDialog({ agentId, gapId, onClose }: { agentId?: string; gapI
           />
         </Field>
         <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={addPasted} disabled={!title.trim() || !content.trim() || !target}>
+          <Button onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={addPasted} disabled={busy || !title.trim() || !content.trim() || !target}>
             Add text
           </Button>
         </div>
@@ -213,7 +245,19 @@ export function AddMemoryButton({
   );
 }
 
-function AddMemoryDialog({ agentId, gapId, onClose }: { agentId?: string; gapId?: string; onClose: () => void }) {
+export function AddMemoryDialog({
+  agentId,
+  gapId,
+  audience,
+  onSave,
+  onClose,
+}: {
+  agentId?: string;
+  gapId?: string;
+  audience?: string;
+  onSave?: () => void;
+  onClose: () => void;
+}) {
   const remember = useMemory((s) => s.remember);
   const [target, setTarget] = useState(useInitialTarget(agentId, gapId));
   const [text, setText] = useState("");
@@ -222,16 +266,19 @@ function AddMemoryDialog({ agentId, gapId, onClose }: { agentId?: string; gapId?
     if (!text.trim() || !owner) return;
     // Written by you, so it's kept as-is — no approval step.
     remember(owner, text);
+    onSave?.();
     onClose();
   };
   return (
     <Modal open onClose={onClose} title="Add memory">
       <div className="space-y-4">
         {!agentId && !gapId && <TargetPicker value={target} onChange={setTarget} />}
-        <Field
-          label="What should the agent remember?"
-          hint="A short fact, preference or decision. The agent sees the relevant ones before every answer."
-        >
+        {audience && (
+          <p className="text-sm text-ink-2">
+            Available to <strong>{audience}</strong> in future chats.
+          </p>
+        )}
+        <Field label="What should they remember?" hint="A short fact, preference, or decision.">
           <textarea
             className="input min-h-[90px] resize-y"
             autoFocus

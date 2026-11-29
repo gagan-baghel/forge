@@ -96,7 +96,13 @@ export async function handleBridgeCall(call: BridgeCall): Promise<{ content: Mcp
     const { title, body } = describeCliTool(toolName, input);
     // Provenance is marked when a tool's *output* arrives (see agentRun's CLI
     // branch), not here: approving `printf x > file` reads nothing.
-    const result = await approve({ title, body, turn: run.ctx.turn, channel: run.ctx.channel });
+    const result = await approve({
+      title,
+      body,
+      turn: run.ctx.turn,
+      channel: run.ctx.channel,
+      agentId: run.ctx.agent.id,
+    });
     const message =
       result === "timeout"
         ? "Nobody answered the approval in time, so this did not happen. Say exactly that; do not retry."

@@ -20,11 +20,14 @@ pub async fn http_fetch(
     url: String,
     headers: HashMap<String, String>,
     body: Option<String>,
+    follow_redirects: Option<bool>,
 ) -> Result<HttpResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let agent = ureq::AgentBuilder::new()
-            .timeout(std::time::Duration::from_secs(45))
-            .build();
+        let mut builder = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(45));
+        if follow_redirects == Some(false) {
+            builder = builder.redirects(0);
+        }
+        let agent = builder.build();
         let mut req = agent.request(&method, &url);
         for (k, v) in &headers {
             req = req.set(k, v);

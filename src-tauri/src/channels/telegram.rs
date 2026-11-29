@@ -56,6 +56,7 @@ fn telegram_inbound(channel_id: &str, upd: &serde_json::Value, since: i64) -> Op
             from: cb["from"]["first_name"].as_str().unwrap_or("user").into(),
             text: cb["data"].as_str()?.into(),
             kind: "callback".into(),
+            mentioned: None,
             files: vec![],
         });
     }
@@ -79,6 +80,7 @@ fn telegram_inbound(channel_id: &str, upd: &serde_json::Value, since: i64) -> Op
         from: msg["from"]["first_name"].as_str().unwrap_or("user").into(),
         text,
         kind: "message".into(),
+        mentioned: None,
         files,
     })
 }

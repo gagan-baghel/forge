@@ -1,42 +1,51 @@
 import clsx from "clsx";
 import { BLUSH, INK, botColors, botHash as hash } from "@/lib/botLook";
 
-/**
- * An agent's face: a small, friendly robot drawn from a hash of its name.
- * Same name, same face, everywhere — including the builder's preview before
- * the agent exists.
- *
- * Drawn to read as cute, not mechanical, at 20px as well as 60px: a solid
- * pastel head (light in both themes), big dark eyes set low with a shine,
- * rosy cheeks and a smile. Variety comes from colour, head shape, eyes, smile
- * and what sits on top. No teeth, visors or square jaws: at small sizes those
- * read as skulls.
- *
- * Packs keep their monogram tile (Avatar), so a team and a teammate never
- * look alike.
- */
+// One shared local image contains a 4 × 4 grid of portraits in reading order.
+const GRID = 4;
+const PORTRAIT_CAST = [
+  ["muse"], // Star antenna
+  ["scout", "trend", "prospect"], // Goggles
+  ["smith", "sift"], // Sprout
+  ["ink", "reel", "hook", "closer"], // Pencil
+  ["sleuth", "wire", "echo"], // Book and glasses
+  ["beacon", "compass", "pitch"], // Twin antennas
+  ["quill", "hawk", "pixel", "mock"], // Headset
+  ["quant", "lens", "metric", "ledger"], // Chart
+  ["seeker", "probe"], // Compass and explorer hat
+  ["tutor", "coach"], // Graduation cap
+  ["spark", "sketch"], // Light bulb
+  ["bolt", "vega"], // Gear
+  ["atlas", "arch", "drip"], // Connected nodes
+  ["notes", "folio"], // Paper and folder
+  ["frame", "bear"], // Pink ears and tools
+  ["quiz", "clip", "pulse"], // Green antenna
+];
+const NAMED_PORTRAITS = new Map(PORTRAIT_CAST.flatMap((names, index) => names.map((name) => [name, index] as const)));
 
-export function BotFace({
-  name,
-  size = 32,
-  blink = size >= 24,
-  className,
-}: {
-  name: string;
-  size?: number;
-  /** Blink now and then. Off for tiny faces, and for reduced motion (globals.css). */
-  blink?: boolean;
-  className?: string;
-}) {
+/** The same portrait follows an assistant from discovery to chat. */
+export function BotFace({ name, size = 32, className }: { name: string; size?: number; className?: string }) {
+  const key = name.trim().toLowerCase();
+  const index = NAMED_PORTRAITS.get(key) ?? 3 + (hash(key) % (GRID * GRID - 3));
+  const position = (axis: number) => `${(100 * axis) / (GRID - 1)}%`;
+  const [fill] = botColors(key);
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className={clsx("shrink-0 select-none", className)}>
-      <title>{name}</title>
-      <BotHead name={name} blink={blink} />
-    </svg>
+    <span
+      aria-hidden
+      className={clsx("inline-block shrink-0 rounded-full bg-no-repeat align-middle", className)}
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: fill,
+        backgroundImage: `url(${import.meta.env.BASE_URL}assistant-portraits.webp)`,
+        backgroundSize: `${GRID * 100}% ${GRID * 100}%`,
+        backgroundPosition: `${position(index % GRID)} ${position(Math.floor(index / GRID))}`,
+      }}
+    />
   );
 }
 
-/** The head, drawn in a 32×32 box: BotFace frames it, BotBuddy puts it on a body. */
+/** The vector head used by the animated BotBuddy. */
 export function BotHead({ name, blink, sleeping }: { name: string; blink?: boolean; sleeping?: boolean }) {
   const h = hash(name);
   const pick = (n: number, shift: number) => (h >>> shift) % n;
@@ -149,8 +158,12 @@ export function BotStack({
   return (
     <span className="flex shrink-0 items-center" aria-hidden>
       {shown.map((a, i) => (
-        <span key={a.id} className={clsx(i > 0 && "-ml-2")} style={{ zIndex: max - i }}>
-          <BotFace name={a.name} size={size} blink={false} />
+        <span
+          key={a.id}
+          className={clsx("flex rounded-full ring-2 ring-bg", i > 0 && "-ml-2")}
+          style={{ zIndex: max - i }}
+        >
+          <BotFace name={a.name} size={size} />
         </span>
       ))}
       {more > 0 && <span className="ml-1 font-mono text-[10px] text-ink-3">+{more}</span>}

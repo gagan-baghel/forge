@@ -13,6 +13,7 @@
 //!  - run.rs    — spawning one turn, its watchdog and cleanup
 //!  - stream.rs — folding the CLI's stream-json lines into events
 
+pub mod codex;
 mod env;
 pub mod run;
 mod stream;
@@ -63,6 +64,29 @@ pub fn claude_code_detect() -> ClaudeCodeInfo {
         version,
         path: bin.to_string_lossy().to_string(),
     }
+}
+
+#[tauri::command]
+pub async fn claude_code_auth_status() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(bin) = find_claude() else {
+            return serde_json::json!({"available": false, "signed_in": false});
+        };
+        let mut cmd = Command::new(bin);
+        apply_shell_env(&mut cmd);
+        let status = cmd
+            .args(["auth", "status"])
+            .output()
+            .ok()
+            .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
+        let signed_in = status
+            .as_ref()
+            .and_then(|value| value["loggedIn"].as_bool())
+            .unwrap_or(false);
+        serde_json::json!({"available": true, "signed_in": signed_in})
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Progress events for the in-app CLI installer (`cc://install`).

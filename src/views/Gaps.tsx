@@ -1,13 +1,13 @@
-import { useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { PageBody, PageHeader } from "@/components/Shell";
-import { TABS } from "@/components/navTabs";
-import { Avatar, Button, Badge, Card, EmptyState } from "@/components/ui";
+import { Avatar, Button, Card, EmptyState, Field, Modal } from "@/components/ui";
+import { BotFace, BotStack } from "@/components/BotFace";
 import { Icon } from "@/components/Icon";
 import { useGaps } from "@/stores/gaps";
 import type { Gap } from "@/types/domain";
 import { parseGapFile, decodeShareCode } from "@/lib/gapfile";
-import { relativeTime } from "@/lib/format";
+import { chatPath } from "@/lib/destinations";
 import { useDialog } from "@/hooks/useDialog";
 import { errorMessage } from "@/lib/runError";
 
@@ -17,114 +17,177 @@ export function GapsView() {
   const importGap = useGaps((s) => s.importGap);
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<"import" | "create" | null>(null);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [importing, setImporting] = useState(false);
 
-  // Imported MCP servers arrive switched off; say so, or they look broken.
-  const noteDisabledServers = (gap: Gap) => {
-    const n = gap.mcpServers?.length ?? 0;
-    if (n)
+  const close = () => {
+    setMode(null);
+    setCode("");
+    setError("");
+  };
+  const install = (input: Gap) => {
+    const gap = importGap(input);
+    const count = gap.mcpServers?.length ?? 0;
+    close();
+    navigate(`/gaps/${gap.id}`);
+    if (count)
       notify(
         "Review before enabling",
-        `${n} MCP server${n === 1 ? "" : "s"} in this pack run commands on your Mac. They're off until you check and enable them in the pack editor.`,
+        "This pack includes tools that can run commands on your computer. They’re switched off until you review them in pack settings.",
       );
   };
-
-  const onImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const onImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
     if (!file) return;
+    setError("");
+    setImporting(true);
     try {
-      const gap = importGap(parseGapFile(await file.text()));
-      noteDisabledServers(gap);
-      navigate(`/gaps/${gap.id}`);
-    } catch (err) {
-      notify("Import failed", errorMessage(err));
+      install(parseGapFile(await file.text()));
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setImporting(false);
     }
-    e.target.value = "";
+  };
+  const openBuilder = (path: string) => {
+    close();
+    navigate(path);
   };
 
   return (
     <div>
       <PageHeader
-        title="Packs"
-        tabs={TABS.packs}
-        subtitle="Bundles of agents, skills and knowledge — each one a shareable .gap file"
+        title="Manage packs"
+        subtitle="Manage your assistants, teams, and shared resources."
         actions={
           <>
-            <input ref={fileRef} type="file" accept=".gap,.json" hidden onChange={onImport} />
-            <Button
-              variant="ghost"
-              icon="copy"
-              onClick={() => {
-                const code = prompt("Paste a Forge share code:");
-                if (!code) return;
-                try {
-                  const gap = importGap(decodeShareCode(code));
-                  noteDisabledServers(gap);
-                  navigate(`/gaps/${gap.id}`);
-                } catch (e) {
-                  notify("Invalid share code", errorMessage(e));
-                }
-              }}
-            >
-              Paste code
+            <Button icon="upload" onClick={() => setMode("import")}>
+              Import
             </Button>
-            <Button icon="upload" onClick={() => fileRef.current?.click()}>
-              Import file
-            </Button>
-            <Button icon="spark" onClick={() => navigate("/architect")}>
-              Describe one
-            </Button>
-            <Button variant="primary" icon="plus" onClick={() => navigate("/workshop")}>
+            <Button icon="plus" variant="primary" onClick={() => setMode("create")}>
               New pack
             </Button>
           </>
         }
       />
-
       <PageBody>
         {gaps.length === 0 ? (
           <Card>
             <EmptyState
               icon="grid"
               title="No packs yet"
-              body="A pack bundles agents with their skills and knowledge. Build one, describe one to the Architect, or install one from the Marketplace."
+              body="Create a team or find one ready to chat in Explore."
               action={
-                <Button variant="primary" icon="plus" onClick={() => navigate("/workshop")}>
-                  Build your first pack
-                </Button>
+                <Link to="/marketplace" className="btn-primary">
+                  Explore assistants
+                </Link>
               }
             />
           </Card>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {gaps.map((g) => (
-              <button
-                key={g.id}
-                onClick={() => navigate(`/gaps/${g.id}`)}
-                className="card flex flex-col p-4 text-left transition-colors hover:border-border-strong hover:bg-surface-2/40"
-              >
-                <div className="flex items-start gap-3">
-                  <Avatar name={g.name} tint={g.color} size={32} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: g.color }} />
-                      <h3 className="truncate text-[13px] font-semibold">{g.name}</h3>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-xs text-ink-3">{g.description || "No description"}</p>
-                  </div>
-                  <Badge tone={g.source === "local" ? "neutral" : "brand"}>{g.source}</Badge>
+          <div className="pack-grid grid gap-4">
+            {gaps.map((gap) => (
+              <article key={gap.id} className="card flex min-w-0 flex-col p-4 sm:p-5">
+                <div className="portrait-stage mb-4 flex min-h-[72px] items-center justify-center rounded-xl px-2 py-3">
+                  {gap.agents.length > 1 ? (
+                    <BotStack agents={gap.agents} size={38} />
+                  ) : gap.agents[0] ? (
+                    <BotFace name={gap.agents[0].name} size={46} />
+                  ) : (
+                    <Avatar name={gap.name} size={40} />
+                  )}
                 </div>
-                <div className="mt-4 flex items-center justify-between text-[11px] text-ink-3">
-                  <span className="flex items-center gap-1.5">
-                    <Icon name="agents" size={12} />
-                    {g.agents.length} agent{g.agents.length === 1 ? "" : "s"}
-                  </span>
-                  <span>Updated {relativeTime(g.updatedAt)}</span>
+                <h2 className="break-words text-base font-semibold">{gap.name}</h2>
+                <p className="mt-1 text-xs text-ink-3">
+                  {gap.agents.length > 1
+                    ? `Group chat · ${gap.agents.length} teammates`
+                    : (gap.agents[0]?.name ?? "No assistants yet")}
+                </p>
+                {gap.description && (
+                  <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ink-2" title={gap.description}>
+                    {gap.description}
+                  </p>
+                )}
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
+                  <Link to={`/gaps/${gap.id}`} className="btn-outline" aria-label={`Manage ${gap.name}`}>
+                    <Icon name="settings" size={15} /> Manage
+                  </Link>
+                  {gap.agents.length > 0 && (
+                    <Link to={chatPath(gap)} className="btn-ghost text-brand" aria-label={`Chat with ${gap.name}`}>
+                      <Icon name="message" size={15} /> Chat
+                    </Link>
+                  )}
                 </div>
-              </button>
+              </article>
             ))}
           </div>
         )}
       </PageBody>
+      {mode === "import" && (
+        <Modal
+          open
+          onClose={() => {
+            if (!importing) close();
+          }}
+          title="Import a pack"
+        >
+          <input ref={fileRef} type="file" accept=".gap,.json" hidden onChange={onImport} />
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-4">
+              <p className="text-sm text-ink-2">Have a Forge pack file?</p>
+              <Button icon="upload" onClick={() => fileRef.current?.click()} disabled={importing}>
+                {importing ? "Importing…" : "Choose file"}
+              </Button>
+            </div>
+            <form
+              className="space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!code.trim() || importing) return;
+                try {
+                  install(decodeShareCode(code.trim()));
+                } catch (error) {
+                  setError(errorMessage(error));
+                }
+              }}
+            >
+              <Field label="Or paste a Forge share code">
+                <textarea
+                  className="input min-h-24 resize-y"
+                  value={code}
+                  onChange={(event) => {
+                    setCode(event.target.value);
+                    setError("");
+                  }}
+                />
+              </Field>
+              {error && (
+                <p role="alert" className="text-sm text-danger">
+                  {error}
+                </p>
+              )}
+              <Button variant="primary" type="submit" disabled={!code.trim() || importing}>
+                Import code
+              </Button>
+            </form>
+          </div>
+        </Modal>
+      )}
+      {mode === "create" && (
+        <Modal open onClose={close} title="Create a pack">
+          <div className="grid gap-3">
+            <Button variant="primary" icon="plus" onClick={() => openBuilder("/workshop")}>
+              Build a pack
+            </Button>
+            <Button icon="spark" onClick={() => openBuilder("/architect")}>
+              Describe what you need
+            </Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

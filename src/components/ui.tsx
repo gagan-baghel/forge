@@ -1,4 +1,4 @@
-import { type ReactNode, type ButtonHTMLAttributes, useEffect, useId } from "react";
+import { type ReactNode, type ButtonHTMLAttributes, useEffect, useId, useRef } from "react";
 import clsx from "clsx";
 import { tintFor } from "@/lib/format";
 import { Icon } from "./Icon";
@@ -37,10 +37,10 @@ export function Card({ className, children }: { className?: string; children: Re
 /** Card title row: a heading, optional hint, optional right-side action. */
 export function CardHeader({ title, hint, action }: { title: ReactNode; hint?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mb-4 flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h2 className="text-[13.5px] font-semibold text-ink">{title}</h2>
-        {hint && <p className="mt-0.5 text-xs text-ink-3">{hint}</p>}
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-36">
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        {hint && <p className="mt-1 text-xs leading-relaxed text-ink-3">{hint}</p>}
       </div>
       {action}
     </div>
@@ -227,28 +227,53 @@ export function Modal({
   children: ReactNode;
   width?: number;
 }) {
+  const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key !== "Tab") return;
+      const controls = [
+        ...(dialog.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]',
+        ) ?? []),
+      ].filter((el) => !el.closest("[hidden], [inert]") && el.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open) return;
     // Return focus where it was. Without this, dismissing a dialog drops
     // keyboard focus to the top of the page and the user has to tab back.
     const opener = document.activeElement as HTMLElement | null;
+    if (opener && dialog.current?.contains(opener)) return;
+    dialog.current?.focus();
     return () => {
-      window.removeEventListener("keydown", onKey);
       opener?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (
     <div className="anim-fade fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onMouseDown={onClose}>
       <div
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="card anim-pop w-full p-5 shadow-soft"
+        tabIndex={-1}
+        className="card anim-pop max-h-[90vh] w-full overflow-y-auto p-6 shadow-soft"
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
       >

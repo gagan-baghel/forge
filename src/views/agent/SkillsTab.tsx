@@ -15,6 +15,7 @@ const SKILL_KINDS: { kind: Skill["kind"]; label: string; description: string }[]
   { kind: "files", label: "Files", description: "Browse folders and read files — asks you first" },
   { kind: "http", label: "HTTP", description: "Call external APIs" },
   { kind: "memory", label: "Memory", description: "Remember across conversations" },
+  { kind: "schedules", label: "Schedules", description: "Set up recurring Forge routines with your approval" },
   { kind: "computer", label: "Computer", description: "Run commands and write files — asks you first, every time" },
   { kind: "custom", label: "Custom", description: "A prompt-defined capability" },
 ];

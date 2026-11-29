@@ -28,6 +28,27 @@ afterEach(() => {
 
 const req = { model: "claude-opus-5-5", system: "", prompt: "hi", resume: "" };
 
+it("uses the Codex command and receives its reply without passing a Claude token or model", async () => {
+  useSettings.setState({ ccToken: "sk-ant-oat-test" });
+  const result = streamClaudeCode({ ...req, provider: "codex" }, { onText: () => {} });
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("codex_cli_run", expect.anything()));
+  const [, args] = invoke.mock.calls.find(([name]) => name === "codex_cli_run")!;
+  expect(args).toEqual({ runId: expect.any(String), system: "", prompt: "hi", bridgeTools: null });
+  const [, receive] = listen.mock.calls.find(([event]) => event === "cc://event")!;
+  receive({
+    payload: {
+      kind: "done",
+      run_id: args.runId,
+      session_id: "",
+      input_tokens: 12,
+      output_tokens: 3,
+      text: "Hello",
+      error: null,
+    },
+  });
+  await expect(result).resolves.toMatchObject({ text: "Hello", inputTokens: 12, outputTokens: 3 });
+});
+
 describe("Claude Code background-run token", () => {
   it("passes the saved token to the run as CLAUDE_CODE_OAUTH_TOKEN", async () => {
     useSettings.setState({ ccToken: "sk-ant-oat-test" });

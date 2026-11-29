@@ -20,6 +20,8 @@ interface PendingApproval {
   ref: ChannelRef;
   title: string;
   messageId: string;
+  decision?: Decision;
+  fresh?: boolean;
   resolve: (r: ApprovalResult) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -38,12 +40,14 @@ const RESULTS: Record<Decision, ApprovalResult> = { ok: "ok", trust: "ok", no: "
 export function settle(id: string, decision: Decision): boolean {
   const p = pending.get(id);
   if (!p) return false;
+  if (p.fresh && decision === "trust") return false;
+  p.decision = decision;
   pending.delete(id);
   clearTimeout(p.timer);
   rt().removeApproval(id);
   if (decision === "trust") rt().setTrust(chatKeyOf(p.ref), Date.now() + TRUST_MS);
   const label = LABELS[decision];
-  quiet(updateText(p.ref, p.messageId, `${label}: ${p.title}`));
+  if (p.messageId) quiet(updateText(p.ref, p.messageId, `${label}: ${p.title}`));
   rt().log(p.ref.key, "approval", `${label}: ${p.title}`);
   p.resolve(RESULTS[decision]);
   return true;
@@ -61,8 +65,11 @@ export function hasPendingFor(chatKey: string): boolean {
 /** Settle a button press, but only for a prompt sent to this very chat. */
 export function settleFromChat(ref: ChannelRef, id: string, decision: Decision): void {
   const p = pending.get(id);
-  if (p && chatKeyOf(p.ref) === chatKeyOf(ref)) settle(id, decision);
+  if (p && matchesRecipient(p.ref, ref)) settle(id, decision);
 }
+
+const matchesRecipient = (expected: ChannelRef, actual: ChannelRef) =>
+  chatKeyOf(expected) === chatKeyOf(actual) && (!expected.senderId || expected.senderId === actual.senderId);
 
 /** Ask the owner's phone. Registered as the remote approver on init. */
 export async function remoteApprove(req: ApprovalRequest & { channel: ChannelRef }): Promise<ApprovalResult> {
@@ -72,7 +79,7 @@ export async function remoteApprove(req: ApprovalRequest & { channel: ChannelRef
   // Inside a trust window: run, but say what ran. Outside content in this
   // turn voids the window — that is exactly when an injected instruction
   // would try to ride it.
-  if (until > Date.now() && !req.turn?.untrusted) {
+  if (until > Date.now() && !req.turn?.untrusted && !req.fresh) {
     const note = `▶ ${req.title.replace(/\?$/, "")}\n${req.body.slice(0, AUTO_APPROVED_BODY_CHARS)}`;
     quiet(sendText(ref, note));
     rt().log(ref.key, "approval", `Auto-approved (trust window): ${req.title}`);
@@ -81,27 +88,42 @@ export async function remoteApprove(req: ApprovalRequest & { channel: ChannelRef
 
   const id = nanoid(8);
   const warning = req.turn?.untrusted ? `\n\n${UNTRUSTED_WARNING}` : "";
-  const howTo = ref.kind === "discord" ? "\n\nReply yes, trust (15 min), or no." : "";
+  const howTo =
+    ref.kind === "discord"
+      ? `\n\nSend approve ${id} or deny ${id}.${req.fresh ? "" : ` For 15 minutes of approval, send trust ${id}.`}`
+      : "";
   const text = `🔐 ${req.title}\n\n${req.body}${warning}${howTo}`;
   const buttons: [string, string][] = [
     ["Approve", `fa:ok:${id}`],
-    ["Allow 15 min", `fa:trust:${id}`],
     ["Deny", `fa:no:${id}`],
   ];
+  if (!req.fresh) buttons.splice(1, 0, ["Allow 15 min", `fa:trust:${id}`]);
 
-  let messageId = "";
-  try {
-    messageId = await sendText(ref, text, buttons);
-  } catch (e) {
-    rt().log(ref.key, "system", `Couldn't deliver an approval prompt: ${errorMessage(e)}`);
-    return "denied";
-  }
-
-  rt().addApproval({ id, key: ref.key, chatId: ref.chatId, title: req.title, body: req.body, createdAt: Date.now() });
-  rt().log(ref.key, "approval", `Asked: ${req.title}`);
   return new Promise<ApprovalResult>((resolve) => {
     const timer = setTimeout(() => settle(id, "timeout"), REMOTE_APPROVAL_TIMEOUT_MS);
-    pending.set(id, { ref, title: req.title, messageId, resolve, timer });
+    const request: PendingApproval = { ref, title: req.title, messageId: "", resolve, timer, fresh: req.fresh };
+    pending.set(id, request);
+
+    rt().addApproval({
+      id,
+      key: ref.key,
+      chatId: ref.chatId,
+      title: req.title,
+      body: req.body,
+      createdAt: Date.now(),
+      fresh: req.fresh,
+    });
+    rt().log(ref.key, "approval", `Asked: ${req.title}`);
+    void sendText(ref, text, buttons).then(
+      (messageId) => {
+        request.messageId = messageId;
+        if (request.decision) quiet(updateText(ref, messageId, `${LABELS[request.decision]}: ${req.title}`));
+      },
+      (error) => {
+        rt().log(ref.key, "system", `Couldn't deliver an approval prompt: ${errorMessage(error)}`);
+        settle(id, "no");
+      },
+    );
   });
 }
 
@@ -116,9 +138,18 @@ const NO = /^(n|no|deny|denied|cancel|nope)$/i;
 
 /** A typed answer ("yes"/"trust"/"no") to this chat's newest open prompt. */
 export function typedAnswer(ref: ChannelRef, text: string): boolean {
+  const explicit = /^\/?(approve|deny|trust)\s+([\w-]{8})$/i.exec(text);
+  if (explicit) {
+    const action = explicit[1].toLowerCase();
+    settleFromChat(ref, explicit[2], action === "approve" ? "ok" : action === "trust" ? "trust" : "no");
+    return true;
+  }
   const decision: Decision | null = YES.test(text) ? "ok" : TRUST.test(text) ? "trust" : NO.test(text) ? "no" : null;
   if (!decision) return false;
-  const mine = [...pending.entries()].filter(([, p]) => chatKeyOf(p.ref) === chatKeyOf(ref));
+  const mine = [...pending.entries()].filter(([, p]) => matchesRecipient(p.ref, ref));
   const newest = mine[mine.length - 1];
-  return newest ? settle(newest[0], decision) : false;
+  if (!newest) return false;
+  // Explicit IDs keep unrelated Discord messages from authorizing work.
+  if (ref.kind === "discord" || newest[1].fresh) return true;
+  return settle(newest[0], decision);
 }

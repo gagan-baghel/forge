@@ -5,8 +5,7 @@ import { useSettings } from "@/stores/settings";
 import { errorMessage } from "@/lib/runError";
 
 /**
- * Claude Code connection state. Detection runs on mount and flips the runtime
- * to Claude Code automatically when the CLI is present. `install()` covers the
+ * Claude Code connection state. Detection runs on mount without changing the selected runtime. `install()` covers the
  * case where it is missing: it installs the CLI from inside the app, then
  * connects, so a fresh machine is never a dead end.
  */
@@ -38,16 +37,6 @@ export function useClaudeCode() {
   useEffect(() => {
     void recheck();
   }, [recheck]);
-
-  // Auto-use the local daemon: as soon as the CLI is detected, run on it — no
-  // connect click. We only defer to the API runtime when the user has actually
-  // set an API key (an explicit BYOK choice); otherwise Claude Code wins.
-  const apiKey = useSettings((s) => s.apiKey);
-  useEffect(() => {
-    if (desktop && info?.available && runtime !== "claude-code" && !apiKey) {
-      setRuntime("claude-code");
-    }
-  }, [desktop, info?.available, runtime, apiKey, setRuntime]);
 
   /** One-tap when the CLI is missing: install it in-app, then connect. */
   const install = useCallback(async (): Promise<boolean> => {

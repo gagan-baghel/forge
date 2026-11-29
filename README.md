@@ -96,7 +96,7 @@ every build with no code change; the warning then disappears entirely.
 - **Shell:** Tauri 2 (Rust)
 - **UI:** React 19 + TypeScript + Vite + Tailwind
 - **State:** Zustand (persisted locally)
-- **AI:** Claude API (BYOK) or the local Claude Code CLI, streaming; MCP
+- **AI:** Claude API (BYOK), the local Claude Code CLI, or Codex CLI with ChatGPT sign-in; MCP
   servers per pack on the CLI runtime
 
 ## Develop
@@ -114,7 +114,8 @@ pnpm dev
 pnpm desktop
 ```
 
-Add your Claude API key during onboarding or in **Settings → Claude API**.
+Explore assistants first, then choose a connection when you start a chat. You
+can also manage your connection under **Settings → Connection**.
 
 ## Layout
 
@@ -198,6 +199,22 @@ is edited in two places.
 - **Settings** — runtime, API key, default model, theme, price overrides,
   backup and reset
 
+### Connect with ChatGPT
+
+In the desktop app, open **Settings → Connection → Codex CLI (ChatGPT)**.
+Forge uses the Codex CLI already installed on your machine. If you need to sign
+in, run `codex login` and choose ChatGPT. Replies count toward your Codex
+allowance. Forge does not fall back to an API key for this connection. Codex
+supports chat, opt-in team handoffs, memory, and recurring Forge routines for
+assistants with those abilities. Claude-specific tools and pack MCP servers are
+available through the Claude connections.
+
+In **Explore**, choose **Personal Assistant** to start chatting with Clover.
+Memory notes wait for review under **Customize → Knowledge**. Ask Clover for a
+recurring routine and approve the time and instructions in Forge. No routine
+runs on installation. Approved routines run while Forge is open, and their
+results are available under **Activity**.
+
 ### Pack chat
 
 Talking to a pack instead of one agent. Built to cost nothing extra on an
@@ -207,15 +224,11 @@ ordinary message:
   whoever answered last keeps the thread, and a new chat starts with the
   pack's first active agent. No hidden routing call; the composer shows who
   will reply before you send.
-- **Agents ask each other.** In a pack chat each agent sees a one-line roster
-  of its teammates (name and role) and an `ask_teammate` tool. It hands a task
-  over only when a teammate's role fits better, writing a self-contained
-  brief; the teammate answers that brief alone (its own knowledge, memory and
-  tools, not the whole chat) and the asking agent folds the answer into one
-  reply. Teammates asked in the same step work at the same time, so asking
-  two costs one wait. Teammates can't ask further, and a turn makes at most
-  3 hand-offs. Approval prompts that arrive together queue up, one at a time.
-  Each hand-off is recorded as the teammate's own run in Activity.
+- **Ask the team.** Group messages normally use one assistant. Before sending,
+  check **Ask the team** to let it request help, up to three distinct handoffs
+  for that message. It sends each teammate a focused brief. Independent requests
+  can run together, duplicate requests share a result, and the active assistant
+  combines the work into one reply. Each handoff appears in Activity.
 - **One shared thread.** Every reply carries its author. An agent sees its
   teammates' earlier replies tagged with their names; on the Claude Code
   runtime, where each agent keeps its own session, it is handed what was said
@@ -231,6 +244,20 @@ A pack can have its own phone bot too (see below); schedules stay per agent.
 
 Packs you import from someone else arrive with channels, tokens and paired
 phones stripped and every MCP server switched off until you've reviewed it.
+
+## Restricted GitHub assistants
+
+In **Create assistant**, choose **Restricted GitHub assistant**, then set
+**Permissions**. Start with one repository, an allowed base branch and a
+fine-grained GitHub token. Give the token **Contents: Read** and, if this
+assistant may request draft PRs, **Pull requests: Read and write**.
+
+This mode uses the Claude API. The assistant can compare existing branches
+and request a draft pull request from an existing branch in the same
+repository. Forge shows the repository, branches, title and description
+before each write. Paired chat approvals are one-time. The assistant has no
+shell, browser, merge, push, or teammate tools. Its GitHub grant stays on this
+device and is excluded from pack exports and backups.
 
 ## Remote control from your phone
 
@@ -254,10 +281,14 @@ and tell me what failed", "open Figma and screenshot the dashboard".
 - **Remote control** (per bot, off by default). With it on, the agent may run
   commands, edit files, look at the screen, click and type — and **every
   action is sent to your phone first** with *Approve*, *Allow 15 min* and
-  *Deny* buttons (Discord: reply yes / trust / no). *Allow 15 min* opens a trust
+  *Deny* buttons. Discord gives you a command with the request ID, such as
+  `approve abc123xy`. Approval commands work without a mention. *Allow 15 min* opens a trust
   window for that chat: actions run without asking but are still announced, and
   anything proposed after the agent read outside content (a web page, a file,
   command output) asks again regardless. `/lock` ends the window early.
+- **Reply preferences.** Open the Discord connection in Phone access and
+  change **Reply without a mention** whenever you like. Turn on **Send Mac
+  approvals to this chat** to mirror desktop requests to the paired chat.
 - **Commands.** `/status`, `/stop`, `/new`, `/screenshot`, `/lock`, `/unpair`.
 - **Files both ways.** Send a file or photo to the bot and it lands in
   `~/Downloads/Forge`; ask for one and the agent sends it back.
@@ -271,7 +302,7 @@ and tell me what failed", "open Figma and screenshot the dashboard".
 - **macOS permissions.** Seeing the screen needs *Screen Recording*; clicking
   and typing need *Accessibility*. The Remote page has buttons that open both.
 
-Both runtimes get the same gate. On the Claude API runtime Forge runs the
+Both Claude runtimes get the same gate. On the Claude API runtime Forge runs the
 tools itself. On the Claude Code runtime Forge serves a loopback MCP endpoint
 per run (`src-tauri/src/bridge.rs`, bearer-secret protected) that exposes the
 agent's Forge tools — memory, connectors, desktop control, `send_file` — and

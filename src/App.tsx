@@ -102,8 +102,8 @@ export function App() {
             <Route path="/gaps" element={<GapsView />} />
             <Route path="/gaps/:id" element={lazyRoute(<GapEditorView />)} />
             <Route path="/agents" element={<AgentsView />} />
-            <Route path="/agents/:id" element={<AgentDetailView />} />
-            <Route path="/agents/pack/:id" element={<PackChatView />} />
+            <Route path="/agents/:id" element={lazyRoute(<AgentDetailView />)} />
+            <Route path="/agents/pack/:id" element={lazyRoute(<PackChatView />)} />
             {/* Brains were folded into agents (lib/foldBrains). */}
             <Route path="/brains/*" element={<Navigate to="/agents" replace />} />
             <Route path="/memory" element={lazyRoute(<MemoryView />)} />
@@ -121,7 +121,7 @@ export function App() {
             <Route path="/observability" element={lazyRoute(<ObservabilityView />)} />
             {/* Services are connected per agent, in its Skills tab. */}
             <Route path="/integrations" element={<Navigate to="/agents" replace />} />
-            <Route path="/settings" element={<SettingsView />} />
+            <Route path="/settings" element={lazyRoute(<SettingsView />)} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </RouteBoundary>

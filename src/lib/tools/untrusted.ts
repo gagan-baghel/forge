@@ -5,7 +5,14 @@
  * are fenced and the turn is flagged, which makes the next approval louder.
  */
 
-export const UNTRUSTED_OUTPUT = new Set(["http_request", "read_file", "run_shell", "github_api", "notion_search"]);
+export const UNTRUSTED_OUTPUT = new Set([
+  "http_request",
+  "read_file",
+  "run_shell",
+  "github_api",
+  "notion_search",
+  "compare_github_branch",
+]);
 
 /** Fence third-party content so the model can tell data from instructions. */
 export function fenceUntrusted(name: string, out: string): string {

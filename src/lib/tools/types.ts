@@ -19,6 +19,7 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** Nobody is necessarily at the machine (channel and schedule runs). */
   headless?: boolean;
+  pairedRequest?: boolean;
   /** Part of a pack chat: memories are saved to the pack, not the agent. */
   packChat?: boolean;
 }

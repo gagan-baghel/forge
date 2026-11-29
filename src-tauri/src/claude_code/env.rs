@@ -54,10 +54,14 @@ pub fn apply_shell_env(cmd: &mut Command) {
 /// Locate the `claude` binary. GUI apps don't inherit the user's shell PATH,
 /// so we probe the login-shell PATH plus the common install locations.
 pub fn find_claude() -> Option<PathBuf> {
+    find_cli("claude")
+}
+
+pub fn find_cli(name: &str) -> Option<PathBuf> {
     // 1. Anything on the login-shell PATH (matches what the terminal sees).
     if let Some(path) = login_shell_env().get("PATH") {
         for dir in std::env::split_paths(path) {
-            let cand = dir.join("claude");
+            let cand = dir.join(name);
             if cand.is_file() {
                 return Some(cand);
             }
@@ -66,12 +70,14 @@ pub fn find_claude() -> Option<PathBuf> {
     // 2. Well-known locations.
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = vec![
-        PathBuf::from("/opt/homebrew/bin/claude"),
-        PathBuf::from("/usr/local/bin/claude"),
+        PathBuf::from("/opt/homebrew/bin").join(name),
+        PathBuf::from("/usr/local/bin").join(name),
     ];
     if let Some(h) = home {
-        candidates.push(h.join(".local/bin/claude"));
-        candidates.push(h.join(".claude/local/claude"));
+        candidates.push(h.join(".local/bin").join(name));
+        if name == "claude" {
+            candidates.push(h.join(".claude/local/claude"));
+        }
     }
     candidates.into_iter().find(|p| p.is_file())
 }

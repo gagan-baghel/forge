@@ -9,11 +9,11 @@ export function RemoteSection() {
   return (
     <Card>
       <CardHeader
-        title="Remote control"
-        hint="Reach your agents from your phone over Telegram or Discord."
+        title="Phone access"
+        hint="Chat with your assistants on Telegram or Discord."
         action={
           <Link to="/remote" className="btn-outline">
-            <Icon name="phone" size={14} /> Open Remote
+            <Icon name="phone" size={14} /> Open phone setup
           </Link>
         }
       />

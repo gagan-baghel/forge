@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNow } from "@/hooks/useNow";
 import type { Channel } from "@/types/domain";
 import { Button } from "@/components/ui";
@@ -24,6 +24,7 @@ export function Owners({
   const pairing = useChannelRuntime((s) => s.pairing[key]);
   const { confirm } = useDialog();
   const owners = channel.owners ?? [];
+  const [copy, setCopy] = useState<{ code: string; success: boolean }>();
   // Count the code down while one is showing; drop it when it expires.
   const now = useNow(1000, !!pairing);
   const expired = !!pairing && pairing.expiresAt < now;
@@ -70,14 +71,31 @@ export function Owners({
               Cancel
             </button>
           </div>
-          <div className="mt-2 flex items-end justify-between">
-            <code className="select-all font-mono text-2xl font-semibold tracking-[0.12em] text-ink">
-              /pair {pairing.code}
-            </code>
-            <span className="font-mono text-xs text-ink-3">
-              {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-            </span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <code className="select-all font-mono text-xl font-semibold text-ink">/pair {pairing.code}</code>
+              <p className="mt-1 text-xs text-ink-3">
+                Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+              </p>
+            </div>
+            <Button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(`/pair ${pairing.code}`);
+                  setCopy({ code: pairing.code, success: true });
+                } catch {
+                  setCopy({ code: pairing.code, success: false });
+                }
+              }}
+            >
+              {copy?.code === pairing.code && copy.success ? "Copied" : "Copy pairing command"}
+            </Button>
           </div>
+          {copy?.code === pairing.code && !copy.success && (
+            <p role="status" className="mt-2 text-xs text-ink-2">
+              Select the command above to copy it manually.
+            </p>
+          )}
         </div>
       )}
 
@@ -88,22 +106,22 @@ export function Owners({
             : "Start the bot, then pair your phone."}
         </p>
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border">
-          {owners.map((o) => (
-            <li key={o.id} className="flex items-center gap-3 px-3 py-2">
-              <Icon name="phone" size={14} className="text-ink-3" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px]">{o.name}</div>
-                <div className="font-mono text-[11px] text-ink-3">
-                  id {o.id} · paired {relativeTime(o.pairedAt)}
+        owners.length > 0 && (
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {owners.map((o) => (
+              <li key={o.id} className="flex items-center gap-3 px-3 py-2">
+                <Icon name="phone" size={14} className="text-ink-3" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px]">{o.name}</div>
+                  <div className="text-xs text-ink-3">Paired {relativeTime(o.pairedAt)}</div>
                 </div>
-              </div>
-              <button className="text-xs text-ink-3 hover:text-danger" onClick={() => void unpair(o.id, o.name)}>
-                Unpair
-              </button>
-            </li>
-          ))}
-        </ul>
+                <button className="text-xs text-ink-3 hover:text-danger" onClick={() => void unpair(o.id, o.name)}>
+                  Unpair
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
       )}
     </div>
   );

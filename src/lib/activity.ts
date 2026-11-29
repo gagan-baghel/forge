@@ -74,16 +74,20 @@ const RULES: Record<string, Rule> = {
   TodoWrite: ["Planning the steps", "Planned the steps", () => "", true],
   // Claude Code loads some of its own tools on demand before first use.
   ToolSearch: ["Getting its tools ready", "Got its tools ready", () => "", true],
-  remember: ["Saving to memory", "Saved to memory", (o) => str(o, "text"), true],
+  remember: ["Updating memory", "Saved to memory", (o) => str(o, "text"), true],
+  schedule_routine: ["Requesting routine approval", "Processed a routine request", (o) => str(o, "name"), false],
   // Pack chats
   ask_teammate: ["Asking a teammate", "Asked a teammate", (o) => str(o, "teammate"), true],
 };
 
-export function describeStep(name: string, input: unknown): Step {
+export function describeStep(name: string, input: unknown, output?: string): Step {
   const o = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const rule = RULES[name];
   if (rule) {
     const [active, done, detail, showDetailWhileRunning] = rule;
+    if (name === "remember" && output?.startsWith("Queued")) {
+      return { active, done: "Memory pending review", detail: detail(o), showDetailWhileRunning };
+    }
     return { active, done, detail: detail(o), showDetailWhileRunning };
   }
   // MCP tools arrive as mcp__<server>__<tool>; the server is the useful part.

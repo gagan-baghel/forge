@@ -202,14 +202,14 @@ fn reap_child(app: &AppHandle, run_id: &str) -> Option<String> {
 }
 
 /// Kills a run once it has been silent for IDLE_TIMEOUT.
-struct Watchdog {
+pub(super) struct Watchdog {
     last_activity: Arc<Mutex<Instant>>,
     finished: Arc<AtomicBool>,
     timed_out: Arc<AtomicBool>,
 }
 
 impl Watchdog {
-    fn spawn(app: AppHandle, run_id: String) -> Self {
+    pub(super) fn spawn(app: AppHandle, run_id: String) -> Self {
         let dog = Self {
             last_activity: Arc::new(Mutex::new(Instant::now())),
             finished: Arc::new(AtomicBool::new(false)),
@@ -232,14 +232,14 @@ impl Watchdog {
         dog
     }
 
-    fn touch(&self) {
+    pub(super) fn touch(&self) {
         if let Ok(mut t) = self.last_activity.lock() {
             *t = Instant::now();
         }
     }
 
     /// Stop watching; returns whether the run was killed for silence.
-    fn finish(&self) -> bool {
+    pub(super) fn finish(&self) -> bool {
         self.finished.store(true, Ordering::Relaxed);
         self.timed_out.load(Ordering::Relaxed)
     }

@@ -132,6 +132,7 @@ export const useGaps = create<GapStore>()(
           emoji: input.emoji ?? "🤖",
           systemPrompt: input.systemPrompt ?? "You are a helpful assistant.",
           model: input.model ?? "claude-opus-5-5",
+          ...(input.execution === "restricted" ? { execution: "restricted" as const } : {}),
           temperature: input.temperature ?? 0.7,
           maxTokens: input.maxTokens ?? 2048,
           status: input.status ?? "active",

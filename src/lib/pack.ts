@@ -3,10 +3,8 @@
  *
  * There is no hidden router call. A message goes to the agent named with
  * `@Name`, else to whoever answered last, else to the pack's first active
- * agent. That agent sees a one-line roster of its teammates and an
- * `ask_teammate` tool, and hands work over only when a teammate fits better —
- * so an ordinary message costs exactly what a one-agent chat costs, and a
- * hand-off costs one teammate turn.
+ * agent. Only when the user asks for teamwork does the agent get a roster and
+ * the `ask_teammate` tool. Each distinct handoff costs one teammate turn.
  *
  * A teammate gets a self-contained brief, not the whole chat, and cannot ask
  * anyone else in turn: one level deep, MAX_ASKS per turn. Bounded cost, no loops.
@@ -19,6 +17,8 @@ import { runConversationTurn, type ConversationTurnOpts } from "./conversationTu
 import { recordRun } from "./runner";
 import type { ClientTool } from "./tools";
 import { fenceUntrusted } from "./tools/untrusted";
+import { useSettings } from "@/stores/settings";
+import { isRestricted } from "./agentPermissions";
 
 /** Hand-offs one turn may make. Each is a full teammate turn, so this is the cost ceiling. */
 export const MAX_ASKS = 3;
@@ -55,8 +55,9 @@ function teamBrief(gap: Gap, self: Agent, mates: Agent[]): string {
     `Your teammates:\n${mates.map((a) => `- ${a.name}: ${a.role}`).join("\n")}\n` +
     "Answer yourself when you can. Use ask_teammate only when a teammate's role clearly covers part of the task " +
     "better than yours. They can't see this chat, so give them a complete request with the facts they need and say " +
-    "exactly what to send back. To involve several teammates, ask them all in the same step: they work at the same " +
-    "time. Their answers come to you, not the user: work them into one reply. " +
+    "exactly what to send back. Ask independent questions in the same step so teammates can work in parallel. " +
+    "If one task needs another teammate's findings, wait and include those findings in the next brief. " +
+    "Combine the results into one reply, checking for contradictions and flagging any gaps you couldn't resolve. " +
     "History lines tagged [Name] were written by that teammate."
   );
 }
@@ -69,6 +70,7 @@ export function teammateTool(caller: Agent, mates: Agent[], group?: string): Cli
   // Unique: two agents both called "New agent" would put a duplicate in the
   // tool's enum, which the API may reject — failing every message in the pack.
   const names = [...new Set(mates.map((a) => a.name))];
+  const requests = new Map<string, Promise<AgentTurnResult>>();
   let asks = 0;
   return {
     def: {
@@ -93,33 +95,41 @@ export function teammateTool(caller: Agent, mates: Agent[], group?: string): Cli
       const request = typeof input.request === "string" ? input.request.trim() : "";
       const mate = mates.find((a) => norm(a.name) === norm(name));
       if (!mate) return `Error: no teammate named "${name}". Teammates: ${names.join(", ")}.`;
+      if (isRestricted(caller) || isRestricted(mate))
+        return "Error: Restricted assistants cannot delegate or receive handoffs.";
       if (!request) return "Error: the request is empty.";
-      if (++asks > MAX_ASKS)
-        return `Error: you've asked teammates ${MAX_ASKS} times this turn. Finish with what you have.`;
-
-      const brief: ChatMessage[] = [
-        {
-          id: "ask",
-          role: "user",
-          content: `${caller.name}, your teammate in this pack, asks:\n\n${request}`,
-          createdAt: Date.now(),
-        },
-      ];
-      const result: AgentTurnResult = await recordRun(
-        mate,
-        ctx.channel ? "channel" : "chat",
-        () =>
-          runAgentTurn(mate, brief, {
-            onText: () => {},
-            signal: ctx.signal,
-            channel: ctx.channel,
-            headless: ctx.headless,
-            // A request written after reading outside content carries that taint along.
-            untrusted: ctx.turn?.untrusted,
-            packChat: true,
-          }),
-        { summary: (r) => `For ${caller.name}: ${r.text.slice(0, 60)}`, group },
-      );
+      const key = JSON.stringify([mate.id, request, !!ctx.turn?.untrusted]);
+      let pending = requests.get(key);
+      if (!pending) {
+        if (asks >= MAX_ASKS)
+          return `Error: you've asked teammates ${MAX_ASKS} times this turn. Finish with what you have.`;
+        asks++;
+        const brief: ChatMessage[] = [
+          {
+            id: "ask",
+            role: "user",
+            content: `${caller.name}, your teammate in this pack, asks:\n\n${request}`,
+            createdAt: Date.now(),
+          },
+        ];
+        pending = recordRun(
+          mate,
+          ctx.channel ? "channel" : "chat",
+          () =>
+            runAgentTurn(mate, brief, {
+              onText: () => {},
+              signal: ctx.signal,
+              channel: ctx.channel,
+              headless: ctx.headless,
+              // A request written after reading outside content carries that taint along.
+              untrusted: ctx.turn?.untrusted,
+              packChat: true,
+            }),
+          { summary: (r) => `For ${caller.name}: ${r.text.slice(0, 60)}`, group },
+        );
+        requests.set(key, pending);
+      }
+      const result = await pending;
       const answer = result.text.trim() || "(no answer)";
       if (!result.untrusted) return answer;
       // The teammate read outside content; its answer may carry an injection back.
@@ -135,7 +145,12 @@ export function teamFor(
   self: Agent,
   group?: string,
 ): Pick<ConversationTurnOpts, "extraTools" | "extraSystem"> {
-  const mates = gap.agents.filter((a) => a.id !== self.id && working(a));
+  if (isRestricted(self)) return {};
+  const runtime = useSettings.getState().runtime;
+  const mayUseApi = (self.runtime ?? runtime) === "api";
+  const mates = gap.agents.filter(
+    (a) => a.id !== self.id && !isRestricted(a) && working(a) && (mayUseApi || (a.runtime ?? runtime) !== "api"),
+  );
   if (mates.length === 0) return {};
   return { extraTools: [teammateTool(self, mates, group)], extraSystem: teamBrief(gap, self, mates) };
 }
@@ -145,11 +160,18 @@ export async function runPackTurn(
   gap: Gap,
   conversationId: string,
   text: string,
-  opts: Omit<ConversationTurnOpts, "extraTools" | "extraSystem" | "group">,
+  opts: Omit<ConversationTurnOpts, "extraTools" | "extraSystem" | "group"> & { collaborate?: boolean },
 ): Promise<AgentTurnResult> {
   const history = useConversations.getState().get(conversationId)?.messages ?? [];
   const agent = pickAgent(gap, history, text);
   if (!agent) throw new Error("This pack has no agents yet.");
   const group = nanoid(8);
-  return runConversationTurn(agent, conversationId, text, { ...opts, group, ...teamFor(gap, agent, group) });
+  const { collaborate, ...turn } = opts;
+  const team = collaborate ? teamFor(gap, agent, group) : {};
+  return runConversationTurn(agent, conversationId, text, {
+    ...turn,
+    group,
+    ...team,
+    extraSystem: team.extraSystem ?? `\n\nYou are ${agent.name}, replying directly in the ${gap.name} group chat.`,
+  });
 }

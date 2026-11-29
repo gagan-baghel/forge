@@ -3,11 +3,13 @@ import type { ChannelRef } from "../approval";
 import { invoke } from "../platform";
 import { errorMessage } from "../runError";
 import { runConversationTurn } from "../conversationTurn";
-import { runPackTurn } from "../pack";
+import { pickAgent, runPackTurn } from "../pack";
+import { isRestricted } from "../agentPermissions";
 import { useConversations } from "@/stores/conversations";
 import { useGaps } from "@/stores/gaps";
 import { hasPendingFor } from "./approvals";
-import { chatKeyOf, isPack, quiet, rt, sendText, type Host, type InboundMessage } from "./send";
+import { chatKeyOf, hostChannels, isPack, quiet, rt, sendText, type Host, type InboundMessage } from "./send";
+import { channelKey } from "@/stores/channelRuntime";
 
 /** "typing…" expires after ~5s on both providers; refresh just before. */
 const TYPING_REFRESH_MS = 4500;
@@ -70,8 +72,18 @@ async function runForChat(host: Host, ref: ChannelRef, msg: InboundMessage): Pro
   const typingTimer = setInterval(typing, TYPING_REFRESH_MS);
 
   try {
-    const prompt = promptFor(msg, await fetchFiles(ref, msg.files));
     const origin = { kind: ref.kind, key: chatKey, from: msg.from };
+    const conversations = useConversations.getState();
+    const conversationId = isPack(host)
+      ? conversations.packConversationFor(host.id, origin)
+      : conversations.conversationFor(host.id, origin);
+    const responder = isPack(host)
+      ? pickAgent(host, conversations.get(conversationId)?.messages ?? [], msg.text)
+      : host;
+    const prompt = isRestricted(responder)
+      ? (msg.text || "I sent attachments.") +
+        (msg.files.length ? "\n\n[Attachments are unavailable to this assistant.]" : "")
+      : promptFor(msg, await fetchFiles(ref, msg.files));
     const opts = {
       trigger: "channel" as const,
       signal: controller.signal,
@@ -82,8 +94,8 @@ async function runForChat(host: Host, ref: ChannelRef, msg: InboundMessage): Pro
     // A pack's bot talks to the pack chat: the right agent answers, `@Name`
     // picks one, and teammates can help — the same as at the desk.
     const result = isPack(host)
-      ? await runPackTurn(host, useConversations.getState().packConversationFor(host.id, origin), prompt, opts)
-      : await runConversationTurn(host, useConversations.getState().conversationFor(host.id, origin), prompt, opts);
+      ? await runPackTurn(host, conversationId, prompt, opts)
+      : await runConversationTurn(host, conversationId, prompt, opts);
     const reply = result.text || "Done.";
     await sendText(ref, reply);
     rt().log(ref.key, "out", reply.slice(0, LOG_PREVIEW_CHARS));
@@ -98,8 +110,8 @@ async function runForChat(host: Host, ref: ChannelRef, msg: InboundMessage): Pro
   }
 }
 
-const latest = (host: Host): Host =>
-  (isPack(host) ? useGaps.getState().findGap(host.id) : useGaps.getState().findAgent(host.id)?.agent) ?? host;
+const latest = (host: Host): Host | undefined =>
+  isPack(host) ? useGaps.getState().findGap(host.id) : useGaps.getState().findAgent(host.id)?.agent;
 
 /** One task at a time per chat; later messages wait their turn. */
 export function enqueue(host: Host, ref: ChannelRef, msg: InboundMessage): void {
@@ -116,7 +128,17 @@ export function enqueue(host: Host, ref: ChannelRef, msg: InboundMessage): void 
   }
   const prev = queues.get(chatKey) ?? Promise.resolve();
   // Re-read the host when the task starts: a queued message should see edits made since.
-  const next = prev.then(() => runForChat(latest(host), ref, msg));
+  const next = prev.then(() => {
+    const current = latest(host);
+    if (!current) return;
+    const channel = hostChannels(current).find(
+      (c) =>
+        channelKey(current.id, c.id) === ref.key &&
+        c.token === ref.token &&
+        c.owners?.some((owner) => owner.id === msg.sender_id && owner.chatId === msg.chat_id),
+    );
+    if (channel) return runForChat(current, { ...ref, remote: !!channel.remoteControl }, msg);
+  });
   queues.set(chatKey, next);
   void next.finally(() => {
     if (queues.get(chatKey) === next) queues.delete(chatKey);

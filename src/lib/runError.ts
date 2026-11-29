@@ -20,10 +20,34 @@ export function classifyError(err: unknown): ErrorKind {
     return "timeout";
   }
   if (/\b429\b|rate limit|overloaded|\b529\b/i.test(msg)) return "rate_limit";
-  if (/\b401\b|\b403\b|api key|authenticate|not signed in|expired/i.test(msg)) return "auth";
+  if (
+    /\b401\b|\b403\b|api key|authenticate|not signed in|isn't signed in|not logged in|expired|check your chatgpt login/i.test(
+      msg,
+    )
+  )
+    return "auth";
   if (/network|fetch failed|dns|offline|econn/i.test(msg)) return "network";
   if (/not valid json|did not contain|InvalidPayload|unexpected token/i.test(msg)) return "malformed";
   return "other";
+}
+
+export function recoveryMessage(kind: ErrorKind): string {
+  switch (kind) {
+    case "auth":
+      return "Your connection needs attention. Reconnect, then try again.";
+    case "network":
+      return "Forge lost its connection. Check your internet and try again.";
+    case "timeout":
+      return "The reply took too long. Try again when you’re ready.";
+    case "rate_limit":
+      return "Your connection is busy or at its usage limit. Wait a little, then try again.";
+    case "malformed":
+      return "Forge couldn’t read the response. Try again.";
+    case "cancelled":
+      return "You stopped this reply.";
+    case "other":
+      return "Something went wrong. Try again or check the details.";
+  }
 }
 
 /** Human label for the runs table and charts. */
