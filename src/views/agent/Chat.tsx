@@ -62,7 +62,7 @@ export function Chat(
     [conversations, ownerId, gap],
   );
 
-  const { send, stop, streaming } = useChat(target, convId);
+  const { send, stop, steer, streaming } = useChat(target, convId);
   const [draft, setDraft] = useState("");
   const [action, setAction] = useState<"menu" | "document" | "memory" | "routine" | null>(null);
   const [saved, setSaved] = useState("");
@@ -160,7 +160,31 @@ export function Chat(
     setAwayFromBottom(false);
   };
   const submit = () => {
-    if (!draft.trim() || busy || nobody) return;
+    if (!draft.trim() || nobody) return;
+    // Mid-turn, this line goes to the running agent rather than starting a new
+    // turn: a correction at the next model call, not a second conversation.
+    if (busy) {
+      if (streaming && steer(draft) === "steered") {
+        setDraft("");
+        if (taRef.current) taRef.current.style.height = "auto";
+        return;
+      }
+      // `/btw` must not interrupt: hold it and send it when the turn settles.
+      if (/^\/btw\b/i.test(draft.trim())) {
+        // The conversation already exists while a turn is running, so `convId`
+        // is set here; nothing is created or stored from the effect below.
+        afterTurnRef.current = {
+          question: draft
+            .trim()
+            .replace(/^\/btw\b/i, "")
+            .trim(),
+          into: convId,
+        };
+        setDraft("");
+        if (taRef.current) taRef.current.style.height = "auto";
+      }
+      return;
+    }
     if (needsConnection) {
       openConnection();
       return;
@@ -178,6 +202,17 @@ export function Chat(
     setDraft("");
     if (taRef.current) taRef.current.style.height = "auto";
   };
+  // A `/btw` typed mid-turn is answered as soon as that turn settles: queued in
+  // `submit` (which also resolves the conversation) and fired here. No state is
+  // written synchronously in this effect.
+  const afterTurnRef = useRef<{ question: string; into: string } | null>(null);
+  useEffect(() => {
+    if (busy || !afterTurnRef.current || nobody) return;
+    const { question, into } = afterTurnRef.current;
+    afterTurnRef.current = null;
+    void send(question, into, false);
+  }, [busy, nobody, send]);
+
   const retry = () => {
     if (!failure?.retryable || busy || nobody) return;
     if (retryNeedsConnection) {
@@ -438,9 +473,11 @@ export function Chat(
                 placeholder={
                   nobody
                     ? "Add an agent to this pack first (Pack settings → Agents)"
-                    : gap
-                      ? `Message ${gap.name}…`
-                      : `Message ${title}…`
+                    : streaming
+                      ? "Steer the running agent, or /btw to ask without interrupting…"
+                      : gap
+                        ? `Message ${gap.name}…`
+                        : `Message ${title}…`
                 }
                 disabled={nobody}
                 className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-ink-3"

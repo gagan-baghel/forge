@@ -2,9 +2,25 @@ import { useCallback, useRef, useState } from "react";
 import type { Agent, Gap } from "@/types/domain";
 import { runConversationTurn } from "@/lib/conversationTurn";
 import { runPackTurn } from "@/lib/pack";
+import { createSteerQueue, type SteerQueue } from "@/lib/steer";
 
 /** Who the chat is with: one agent, or a whole pack. */
 export type ChatTarget = { agent: Agent; gap?: undefined } | { gap: Gap; agent?: undefined };
+
+/**
+ * A message typed while a turn runs. `/btw` asks without touching the running
+ * turn at all; anything else steers it at its next model call.
+ */
+export function classifyMidRun(text: string): { steer: string | null; note: string | null } {
+  const trimmed = text.trim();
+  if (!trimmed) return { steer: null, note: null };
+  const btw = /^\/btw\b/i.test(trimmed);
+  if (btw) {
+    const body = trimmed.replace(/^\/btw\b/i, "").trim();
+    return { steer: null, note: body || null };
+  }
+  return { steer: trimmed, note: null };
+}
 
 /**
  * Drives the in-app chat for one conversation: the React state (streaming,
@@ -13,6 +29,7 @@ export type ChatTarget = { agent: Agent; gap?: undefined } | { gap: Gap; agent?:
 export function useChat(target: ChatTarget, conversationId: string) {
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const steerRef = useRef<SteerQueue | null>(null);
   const { agent, gap } = target;
 
   const send = useCallback(
@@ -24,7 +41,9 @@ export function useChat(target: ChatTarget, conversationId: string) {
       setStreaming(true);
       const controller = new AbortController();
       abortRef.current = controller;
-      const opts = { trigger: "chat" as const, signal: controller.signal, retryMessageId };
+      const steer = createSteerQueue();
+      steerRef.current = steer;
+      const opts = { trigger: "chat" as const, signal: controller.signal, retryMessageId, steer };
       try {
         if (gap) await runPackTurn(gap, into, trimmed, { ...opts, collaborate });
         else await runConversationTurn(agent, into, trimmed, opts);
@@ -33,6 +52,7 @@ export function useChat(target: ChatTarget, conversationId: string) {
       } finally {
         setStreaming(false);
         abortRef.current = null;
+        steerRef.current = null;
       }
     },
     [agent, gap, conversationId],
@@ -40,5 +60,21 @@ export function useChat(target: ChatTarget, conversationId: string) {
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
-  return { send, stop, streaming };
+  /**
+   * Queue a line for the turn that is running. Returns what happened, so the
+   * composer can say so: "steered" (delivered at the next model call), "idle"
+   * (nothing running, or a `/btw` — which must not touch the running turn, so
+   * the caller sends it as its own message once this turn ends).
+   */
+  const steer = useCallback((text: string): "steered" | "idle" => {
+    const q = steerRef.current;
+    const { steer: line, note } = classifyMidRun(text);
+    // `/btw` asks a question; it is not a correction, so it never interrupts.
+    if (note !== null) return "idle";
+    if (!q || !line) return "idle";
+    q.push(line);
+    return "steered";
+  }, []);
+
+  return { send, stop, steer, streaming };
 }
