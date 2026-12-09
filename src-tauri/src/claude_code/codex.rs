@@ -128,13 +128,26 @@ pub fn codex_cli_run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // Own process group, so `stop_child` signals this run and its children only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd.spawn().map_err(|e| {
         bridge.unregister(&run_id);
-        let _ = std::fs::remove_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
         format!("Could not start Codex: {e}")
     })?;
-    let stdout = child.stdout.take().ok_or("Codex stdout was unavailable.")?;
-    let stdin = child.stdin.take().ok_or("Codex stdin was unavailable.")?;
+    // A piped stdio handle is always present; if it somehow is not, kill the
+    // already-spawned child and drop the temp dir rather than leaking both.
+    let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bridge.unregister(&run_id);
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err("Codex stdio was unavailable.".into());
+    };
     state.children.lock().unwrap().insert(run_id.clone(), child);
     let watchdog = Watchdog::spawn(app.clone(), run_id.clone());
     std::thread::spawn(move || {
@@ -153,11 +166,11 @@ pub fn codex_cli_run(
         let status = child.and_then(|mut c| c.wait().ok());
         if watchdog.finish() {
             stream.error = Some("Codex timed out and was stopped.".into());
-        } else if stream.error.is_none() && (!status.is_some_and(|s| s.success()) || stream.text.is_empty()) {
+        } else if stream.error.is_none() && (!status.is_some_and(|s| s.success()) || !stream.has_text()) {
             stream.error = Some("Codex couldn't finish this reply. Check your ChatGPT login in Settings.".into());
         }
         app.state::<BridgeState>().unregister(&run_id);
-        let _ = std::fs::remove_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
         let _ = app.emit("cc://event", stream.into_done());
     });
     Ok(())
@@ -167,7 +180,7 @@ fn apply_event(stream: &mut StreamState, event: &Value) {
     match event["type"].as_str() {
         Some("item.completed") if event["item"]["type"] == "agent_message" => {
             if let Some(text) = event["item"]["text"].as_str() {
-                stream.text = text.to_string();
+                stream.set_text(text);
             }
         }
         Some("turn.completed") => {

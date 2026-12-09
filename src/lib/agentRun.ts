@@ -23,6 +23,9 @@ import {
   type ToolOutput,
 } from "./tools";
 import { newTurn, type ChannelRef } from "./approval";
+import { noteTrim, recordPiece, recordRequest } from "./record";
+import { createSteerQueue, steerMessage, type SteerQueue } from "./steer";
+import { compressHistory } from "./compress";
 import type { ToolResultBlock } from "./claude";
 import { retrieveAsync } from "./knowledge";
 import { useSettings } from "@/stores/settings";
@@ -73,6 +76,18 @@ export interface AgentTurnOpts {
   untrusted?: boolean;
   /** Part of a pack chat: facts the agent saves go to the pack's shared memory. */
   packChat?: boolean;
+  /**
+   * The conversation this turn belongs to. The record is keyed by it, so it must
+   * match what `clearRecord` and `record_get` use. Falls back to the newest
+   * message id for headless runs with no conversation of their own.
+   */
+  conversationId?: string;
+  /**
+   * Live steering for this turn. The chat UI pushes lines into it while the turn
+   * runs; each is delivered at the next model call, once. Notes left undelivered
+   * stay in `pending()` for the caller to send as their own message.
+   */
+  steer?: SteerQueue;
 }
 
 /**
@@ -143,6 +158,48 @@ function toApiMessages(history: ChatMessage[], self: string): ApiMessage[] {
       const by = otherAuthor(m, self);
       return { role: m.role as "user" | "assistant", content: by ? `[${by}] ${m.content}` : m.content };
     });
+}
+
+/**
+ * The API path's history: recency-windowed, then deterministically compressed.
+ * Under budget this is byte-identical to `toApiMessages` (compress returns the
+ * input untouched), so adding compression cannot regress a short chat.
+ *
+ * The trimmed prefix becomes a work log rather than vanishing, and its pieces
+ * carry record ids so a stub can be fetched back by `read_file`-style tools.
+ */
+async function toApiMessagesCompressed(
+  history: ChatMessage[],
+  self: string,
+  conversation: string,
+): Promise<ApiMessage[]> {
+  // Reuse the plain builder's ordering/tagging, then attach the record's own
+  // ids (not message ids) so a stub's link resolves against `record_get`.
+  const base = toApiMessages(history, self);
+  const kept = windowHistory(history).filter((m) => m.role !== "system" && m.content.trim().length > 0);
+  const pieces = await Promise.all(
+    base.map(async (m, i) => {
+      const text = typeof m.content === "string" ? m.content : "";
+      // A write that fails leaves no id: the piece is still sent, just without
+      // a link, which is better than failing the turn.
+      const recordId = kept[i]
+        ? await recordPiece(
+            conversation,
+            `${conversation}/0/${i}`,
+            kept[i].role === "assistant" ? "assistant" : "user",
+            text,
+          )
+        : undefined;
+      return {
+        role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
+        text,
+        recordId,
+        conversation,
+      };
+    }),
+  );
+  const out = compressHistory(pieces, HISTORY_TOKEN_BUDGET);
+  return out.pieces.map((p) => ({ role: p.role === "assistant" ? "assistant" : "user", content: p.text }));
 }
 
 /** Characters of missed pack chat a Claude Code turn is handed. Kept small: it is resent context. */
@@ -393,7 +450,19 @@ export async function runAgentTurn(
     defs.push(t.def);
     executors[t.def.name] = t.run;
   }
-  const messages = toApiMessages(history, agent.id);
+  // The record lives under the conversation's own id — the same namespace
+  // `clearRecord` deletes and `record_get` reads. Keying by the newest message
+  // id would make every stub a dead link and leak the record on delete.
+  const recordKey = opts.conversationId ?? history[history.length - 1]?.id ?? `${agent.id}-${Date.now()}`;
+  const messages = await toApiMessagesCompressed(history, agent.id, recordKey);
+  // Compression is invisible in the transcript; leave a note of what it cost.
+  if (messages.length < history.length) {
+    void noteTrim(recordKey, 0, 0, history.length, messages.length);
+  }
+  // Live steering: a line typed while this turn runs is attached here and
+  // delivered at the next model call, exactly once (see lib/steer.ts).
+  const steer = opts.steer ?? createSteerQueue();
+  let recorded = 0;
   // Driving a desktop is a screenshot → click → screenshot loop, which needs
   // headroom; the cap is a runaway guard, not a budget.
   const maxSteps = opts.maxSteps ?? 20;
@@ -407,12 +476,18 @@ export async function runAgentTurn(
   let container: string | undefined;
 
   for (let step = 0; step < maxSteps; step++) {
+    // Keep every byte the model was shown; a trimmed history can point back here.
+    recorded = await recordRequest(recordKey, step, messages, recorded);
+    // A steer is injected as the newest user turn, so it is the last thing the
+    // model reads before deciding what to do next.
+    const steered = steerMessage(steer.drain());
+    const stepMessages = steered ? [...messages, { role: "user" as const, content: steered }] : messages;
     const turn = await streamMessage(
       {
         apiKey: settings.apiKey,
         model,
         system,
-        messages,
+        messages: stepMessages,
         temperature,
         maxTokens,
         tools: defs,

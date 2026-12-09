@@ -16,6 +16,7 @@ import { errorMessage, isAbortError } from "./runError";
 import { recordRun } from "./runner";
 import type { ChannelRef } from "./approval";
 import type { ClientTool } from "./tools";
+import type { SteerQueue } from "./steer";
 
 export interface ConversationTurnOpts {
   trigger: Run["trigger"];
@@ -31,6 +32,8 @@ export interface ConversationTurnOpts {
   /** Pack chats: the message's run group (see Run.group); also routes saved memories to the pack. */
   group?: string;
   retryMessageId?: string;
+  /** Live steering: lines typed while the turn runs, delivered at its next model call. */
+  steer?: SteerQueue;
 }
 
 export function failedTurn(messages: ChatMessage[]) {
@@ -102,6 +105,8 @@ export async function runConversationTurn(
           onTool,
           signal: opts.signal,
           resumeSessionId,
+          conversationId,
+          steer: opts.steer,
           channel: opts.channel,
           headless: opts.headless,
           pairedRequest: opts.trigger === "channel",

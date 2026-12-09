@@ -59,6 +59,12 @@ export interface ApprovalRequest {
   /** For non-computer actions that may be approved in their paired origin chat. */
   allowPairedChat?: boolean;
   confirmLabel?: string;
+  /**
+   * Handed the native token the approval dialog vouches for, if this build has
+   * one. The executor passes it back on execute; the Rust side spends it or
+   * refuses, so the dialog is the only way a mutating call gets through.
+   */
+  onIssued?: (token: string) => void;
 }
 
 type DialogApprover = (opts: ConfirmOptions) => Promise<ApprovalResult>;
@@ -112,6 +118,10 @@ export async function approve(req: ApprovalRequest): Promise<ApprovalResult> {
   if (channel) return remoteApprover ? remoteApprover({ ...req, channel, fresh: req.fresh || !req.channel }) : "denied";
   const ask = dialogApprover;
   if (!ask) return "denied";
+  if (req.onIssued)
+    await issueApproval((token) => {
+      if (token) req.onIssued?.(token);
+    });
   const warning = req.turn?.untrusted ? `\n\n${UNTRUSTED_WARNING}` : "";
   const answer = dialogQueue.then(() =>
     ask({
@@ -125,4 +135,19 @@ export async function approve(req: ApprovalRequest): Promise<ApprovalResult> {
   );
   dialogQueue = answer.catch(() => undefined);
   return answer;
+}
+
+/**
+ * Mint the native token a dialog approval will be spent against. Desktop only;
+ * on the web build nothing vouches for the action, so the callback gets null.
+ */
+async function issueApproval(deliver: (token: string | null) => void): Promise<void> {
+  try {
+    const { isDesktop, invoke } = await import("./platform");
+    if (!isDesktop()) return deliver(null);
+    const token = await invoke<string>("approval_token");
+    deliver(typeof token === "string" && token ? token : null);
+  } catch {
+    deliver(null);
+  }
 }

@@ -44,11 +44,9 @@ function stripSecrets(key: string, value: string): string {
       parsed.state.listings = parsed.state.listings.map((l: { gap: Gap }) => ({ ...l, gap: stripGapSecrets(l.gap) }));
     }
     if (key === GAPS_KEY && Array.isArray(parsed?.state?.gaps)) {
-      parsed.state.gaps = parsed.state.gaps.map((g: Gap) => ({
-        ...stripGapSecrets(g),
-        env: g.env,
-        mcpServers: g.mcpServers,
-      }));
+      // No passthrough of `env` / `mcpServers`: those routinely hold API keys
+      // and access tokens. Keys stay, values are blanked, like a shared pack.
+      parsed.state.gaps = parsed.state.gaps.map((g: Gap) => stripGapSecrets(g));
     }
     return JSON.stringify(parsed);
   } catch {
@@ -167,13 +165,25 @@ export function applyBackup(raw: unknown, store: Storage = localStorage): void {
     }
   }
 
+  const snapshot: Array<[string, string]> = [];
   for (const key of Object.keys(store)) {
-    if (isForgeKey(key)) store.removeItem(key);
+    if (!isForgeKey(key)) continue;
+    const value = store.getItem(key);
+    if (value !== null) snapshot.push([key, value]);
+    store.removeItem(key);
   }
 
-  for (const [k, v] of Object.entries(data)) {
-    // Defence in depth: a hand-edited file must not inject credentials either.
-    store.setItem(k, stripSecrets(k, v) || v);
+  try {
+    for (const [k, v] of Object.entries(data)) {
+      // Defence in depth: a hand-edited file must not inject credentials either.
+      store.setItem(k, stripSecrets(k, v) || v);
+    }
+  } catch (e) {
+    // Out of quota or a locked store mid-way: put the device back exactly as
+    // it was rather than leave a half-restored mix of old and new state.
+    for (const key of Object.keys(store)) if (isForgeKey(key)) store.removeItem(key);
+    for (const [k, v] of snapshot) store.setItem(k, v);
+    throw e instanceof Error ? e : new Error("Restore failed; your previous data was kept.");
   }
 
   // Put this device's bot and connector credentials back on matching entries.

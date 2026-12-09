@@ -1,4 +1,5 @@
 /** `http` and `code` skills: plain HTTP requests and sandboxed JavaScript. */
+import { approve } from "../approval";
 import { httpFetch } from "../http";
 import { RESPONSE_LIMIT } from "./shared";
 import type { ClientTool } from "./types";
@@ -19,12 +20,34 @@ export const httpTool: ClientTool = {
       required: ["url"],
     },
   },
-  run: async (input) => {
+  run: async (input, ctx) => {
+    const method = String(input.method ?? "GET").toUpperCase();
+    const url = String(input.url);
+    // The token the native side minted for the approval dialog; the gate in
+    // `http_fetch` spends it, and rejects the request without it.
+    let approval: string | undefined;
+    // Reads are harmless; anything that can change state remotely is an action
+    // on someone else's service and must be approved, like a shell command.
+    if (method !== "GET" && method !== "HEAD") {
+      const verdict = await approve({
+        agentId: ctx.agent.id,
+        channel: ctx.channel,
+        turn: ctx.turn,
+        title: `Allow ${method} request?`,
+        body: `${method} ${url}`,
+        confirmLabel: "Send",
+        onIssued: (token) => (approval = token),
+      });
+      if (verdict !== "ok") {
+        return `The ${method} request to ${url} was not approved, so nothing was sent.`;
+      }
+    }
     const r = await httpFetch({
-      method: input.method as string | undefined,
-      url: String(input.url),
+      method,
+      url,
       headers: input.headers as Record<string, string> | undefined,
       body: input.body as string | undefined,
+      approval,
     });
     return `HTTP ${r.status}\n${r.body.slice(0, RESPONSE_LIMIT)}`;
   },

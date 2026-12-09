@@ -170,7 +170,7 @@ pub async fn discord_send_bot(token: String, channel_id: String, text: String) -
                 .post(&format!("{}/channels/{channel_id}/messages", discord_api()))
                 .set("Authorization", &format!("Bot {}", token.trim()))
                 .send_json(ureq::json!({ "content": chunk, "allowed_mentions": { "parse": [] } }))
-                .map_err(|e| format!("discord send failed: {e}"))?;
+                .map_err(|e| redact(e, &token))?;
             let json: serde_json::Value =
                 serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or_default();
             last = json["id"].as_str().unwrap_or("").to_string();
@@ -190,7 +190,7 @@ pub async fn discord_send(webhook: String, text: String) -> Result<(), String> {
             agent
                 .post(&webhook)
                 .send_json(ureq::json!({ "content": chunk }))
-                .map_err(|e| format!("discord send failed: {e}"))?;
+                .map_err(|e| redact(e, &webhook))?;
         }
         Ok(())
     })

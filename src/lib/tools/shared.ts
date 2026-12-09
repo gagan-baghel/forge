@@ -3,8 +3,8 @@ import { approve, type ApprovalResult } from "../approval";
 import type { ToolContext } from "./types";
 
 /** Ask for approval in whatever way this turn's context calls for. */
-export function ask(ctx: ToolContext, title: string, body: string) {
-  return approve({ title, body, turn: ctx.turn, channel: ctx.channel, agentId: ctx.agent.id });
+export function ask(ctx: ToolContext, title: string, body: string, onIssued?: (token: string) => void) {
+  return approve({ title, body, turn: ctx.turn, channel: ctx.channel, agentId: ctx.agent.id, onIssued });
 }
 
 /**

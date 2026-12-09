@@ -212,16 +212,24 @@ pub fn claude_code_install(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Stop a CLI run so that nothing it started outlives it. SIGKILL gives the
-/// CLI no chance to clean up, and the shells its Bash tool spawns run in their
-/// own process groups — they were left orphaned, still running whatever was
-/// cancelled. SIGTERM first lets the CLI take them down; SIGKILL only if it
-/// hasn't exited after a grace period. Runs off-thread: never blocks a command.
+/// Stop a CLI run so that nothing it started outlives it. The CLI is spawned in
+/// its own process group (`process_group(0)` at spawn), and the Bash tool's
+/// shells run in theirs — so signal the whole group, not just the CLI pid, or
+/// whatever was cancelled keeps running. SIGTERM first, SIGKILL after a grace
+/// period. Runs off-thread: never blocks a command.
+///
+/// The group is only signalled while the leader is still alive: once it has
+/// exited its pid (and so the group id) can be recycled, and `kill -- -<pid>`
+/// would then hit an unrelated process group.
 pub fn stop_child(mut child: Child) {
     std::thread::spawn(move || {
         #[cfg(unix)]
         {
-            let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
+            let group = format!("-{}", child.id());
+            // Negative pid = the process group led by the child.
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = Command::new("kill").args(["-TERM", "--", &group]).status();
+            }
             let deadline = Instant::now() + Duration::from_secs(3);
             while Instant::now() < deadline {
                 if let Ok(Some(_)) = child.try_wait() {
@@ -229,6 +237,8 @@ pub fn stop_child(mut child: Child) {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
+            // Still alive: the group is still ours, so escalate on it.
+            let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
         }
         let _ = child.kill();
         let _ = child.wait();

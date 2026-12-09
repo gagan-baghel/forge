@@ -1,7 +1,9 @@
-import { memo, type ComponentProps } from "react";
+import { memo, useState, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openExternal } from "@/lib/platform";
+import { isRecordHref } from "@/lib/recordLink";
+import { RecordViewer } from "./RecordViewer";
 
 /**
  * Chat Markdown: CommonMark plus GitHub's extensions (tables, strikethrough,
@@ -76,11 +78,33 @@ const components: Components = {
 };
 
 export const Markdown = memo(function Markdown({ content }: { content: string }) {
+  // A compressed reply points at a full tool result by `record://<conv>/<id>`;
+  // that opens in-app. Everything else still goes to the browser.
+  const [record, setRecord] = useState<string | null>(null);
+  const linked: Components = {
+    ...components,
+    a: ({ href = "", children }) => (
+      <a
+        href={href}
+        title={href}
+        className="text-brand-2 underline decoration-brand-2/40 underline-offset-2 hover:decoration-brand-2"
+        onClick={(e) => {
+          e.preventDefault();
+          if (isRecordHref(href)) setRecord(href);
+          else void openExternal(href);
+        }}
+      >
+        {children}
+      </a>
+    ),
+  };
   return (
     <div className="text-[15px] leading-relaxed break-words [&>*:first-child]:mt-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={linked}>
         {content}
       </ReactMarkdown>
+      {/* key remounts the viewer per record, so it never shows stale text. */}
+      {record && <RecordViewer key={record} href={record} onClose={() => setRecord(null)} />}
     </div>
   );
 });

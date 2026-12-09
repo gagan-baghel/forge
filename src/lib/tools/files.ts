@@ -1,6 +1,7 @@
 /** `files` skill: read and list files, scoped by the fs plugin's capabilities. */
 import { isDesktop } from "../platform";
 import { errorMessage } from "../runError";
+import { readPiece } from "../record";
 import { ask, refusal, str } from "./shared";
 import type { ClientTool } from "./types";
 
@@ -75,4 +76,37 @@ export const listFilesTool: ClientTool = {
   },
 };
 
-export const fileTools = [readFileTool, listFilesTool];
+/**
+ * Fetch a long output that compression shortened. Needs no approval: the text
+ * was already shown to this conversation, and the record is keyed by ids the
+ * app minted, so there is nothing new to disclose.
+ */
+export const readRecordTool: ClientTool = {
+  def: {
+    name: "read_record",
+    description:
+      "Fetch the full text of an output that was shortened to a stub in this conversation. " +
+      "Use the record id the stub gives you (for example rec-1a2b3c4d). Returns an error if the " +
+      "output has been pruned from the record.",
+    input_schema: {
+      type: "object",
+      properties: {
+        conversation: { type: "string", description: "Conversation key from the stub" },
+        id: { type: "string", description: "Record id from the stub" },
+      },
+      required: ["conversation", "id"],
+    },
+  },
+  run: async (input) => {
+    const conversation = str(input.conversation);
+    const id = str(input.id);
+    if (!conversation || !id) return "Error: conversation and id are both required.";
+    const piece = await readPiece(conversation, id);
+    if (!piece) return `Error: no record ${id} in ${conversation} (it may have been pruned).`;
+    return piece.text.length > READ_LIMIT
+      ? `${piece.text.slice(0, READ_LIMIT)}\n\n[truncated: showing ${READ_LIMIT} of ${piece.text.length} characters]`
+      : piece.text;
+  },
+};
+
+export const fileTools = [readFileTool, listFilesTool, readRecordTool];

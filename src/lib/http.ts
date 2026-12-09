@@ -17,6 +17,8 @@ export async function httpFetch(opts: {
   headers?: Record<string, string>;
   body?: string;
   followRedirects?: boolean;
+  /** Token from the approval dialog; native refuses a mutating call without it. */
+  approval?: string;
 }): Promise<HttpResult> {
   const method = opts.method ?? "GET";
   if (isDesktop()) {
@@ -25,6 +27,7 @@ export async function httpFetch(opts: {
       url: opts.url,
       headers: opts.headers ?? {},
       body: opts.body ?? null,
+      ...(opts.approval ? { approval: opts.approval } : {}),
       ...(opts.followRedirects === false ? { followRedirects: false } : {}),
     });
   }

@@ -7,6 +7,11 @@ use serde_json::Value;
 /// Cap on a tool result sent over IPC, so a huge command output can't flood it.
 const TOOL_RESULT_MAX_CHARS: usize = 4000;
 
+/// Cap on the streamed-text buffer kept as a fallback for a run with no
+/// `result` line. The authoritative text arrives in `result`; this only has to
+/// be non-empty (and roughly readable), so it must not grow without bound.
+const TEXT_TAIL_MAX_CHARS: usize = 64_000;
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind")]
 pub enum CcEvent {
@@ -37,7 +42,11 @@ pub enum CcEvent {
 /// Everything learned from a run's output so far.
 pub struct StreamState {
     run_id: String,
+    /// Accumulated text deltas, trimmed to the last `TEXT_TAIL_MAX_CHARS`.
     pub text: String,
+    /// Whether any text was streamed, even if `text` has since been trimmed
+    /// to empty.
+    saw_text: bool,
     pub session_id: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -49,6 +58,7 @@ impl StreamState {
         Self {
             run_id,
             text: String::new(),
+            saw_text: false,
             session_id: resume,
             input_tokens: 0,
             output_tokens: 0,
@@ -102,7 +112,9 @@ impl StreamState {
             }
             Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => {
                 if let Some(t) = ev["delta"]["text"].as_str() {
+                    self.saw_text = true;
                     self.text.push_str(t);
+                    trim_tail(&mut self.text, TEXT_TAIL_MAX_CHARS);
                     return vec![CcEvent::Text {
                         run_id: self.run_id.clone(),
                         text: t.to_string(),
@@ -165,9 +177,20 @@ impl StreamState {
         // The `result` field carries the full final text; prefer it.
         if let Some(r) = json["result"].as_str() {
             if !r.is_empty() && self.error.is_none() {
-                self.text = r.to_string();
+                self.set_text(r);
             }
         }
+    }
+
+    /// Whether the run produced any text (false only for a silent run).
+    pub fn has_text(&self) -> bool {
+        self.saw_text || !self.text.is_empty()
+    }
+
+    /// Set the whole text (a codex `agent_message`, or a CLI result line).
+    pub fn set_text(&mut self, text: &str) {
+        self.saw_text = true;
+        self.text = text.to_string();
     }
 
     pub fn into_done(self) -> CcEvent {
@@ -180,6 +203,19 @@ impl StreamState {
             error: self.error,
         }
     }
+}
+
+/// Keep only the last `max` chars of `s`, cutting on a char boundary so the
+/// String stays valid UTF-8.
+fn trim_tail(s: &mut String, max: usize) {
+    if s.len() <= max {
+        return;
+    }
+    let mut start = s.len() - max;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    s.drain(..start);
 }
 
 /// Flatten a tool_result's content (a string, or text/image blocks) to text.
@@ -258,6 +294,28 @@ mod tests {
         let (events, s) = run(&["", "not json", "{}"]);
         assert!(events.is_empty());
         assert!(s.text.is_empty());
+    }
+
+    #[test]
+    fn result_text_is_not_trimmed() {
+        let big = "x".repeat(TEXT_TAIL_MAX_CHARS * 2);
+        let line = format!(r#"{{"type":"result","result":"{big}"}}"#);
+        let (_, s) = run(&[&line]);
+        assert_eq!(s.text.len(), big.len(), "the authoritative final text is kept whole");
+    }
+
+    #[test]
+    fn streamed_text_is_trimmed_to_a_tail() {
+        let delta = format!(
+            r#"{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"{}"}}}}}}"#,
+            "y".repeat(10_000)
+        );
+        let lines: Vec<&str> = (0..(TEXT_TAIL_MAX_CHARS / 10_000) + 3)
+            .map(|_| delta.as_str())
+            .collect();
+        let (_, s) = run(&lines);
+        assert!(s.text.len() <= TEXT_TAIL_MAX_CHARS, "len {}", s.text.len());
+        assert!(s.has_text());
     }
 
     #[test]

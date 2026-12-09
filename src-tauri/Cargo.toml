@@ -26,6 +26,9 @@ portable-pty = "0.8"
 ureq = { version = "2", features = ["json", "tls"] }
 tiny_http = "0.12"
 base64 = "0.22"
+# The conversation record. `bundled` compiles SQLite in, so the app carries no
+# system dependency and every user runs the same version.
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
 panic = "abort"

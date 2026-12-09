@@ -80,12 +80,35 @@ pub fn claude_code_run(
         .arg("--verbose")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Own process group, so `stop_child` can signal the CLI and everything the
+    // Bash tool spawned under it (see `claude_code::stop_child`).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     let mut child = cmd.spawn().map_err(|e| {
         bridge.unregister(&run_id);
         format!("Failed to start claude: {e}")
     })?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bridge.unregister(&run_id);
+        if let Some(path) = &mcp_config_path {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err("Claude Code stdout was unavailable.".into());
+    };
+    let stderr = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = String::new();
+        if let Some(mut e) = stderr {
+            let _ = e.read_to_string(&mut buf);
+        }
+        buf
+    });
     state.children.lock().unwrap().insert(run_id.clone(), child);
 
     let watchdog = Watchdog::spawn(app.clone(), run_id.clone());
@@ -98,10 +121,10 @@ pub fn claude_code_run(
                 let _ = app.emit(EVENT, event);
             }
         }
-        if stream.error.is_none() && stream.text.is_empty() {
-            stream.error = reap_child(&app, &run_id);
+        if stream.error.is_none() && !stream.has_text() {
+            stream.error = reap_child(&app, &run_id, stderr_thread);
         } else {
-            let _ = reap_child(&app, &run_id);
+            let _ = reap_child(&app, &run_id, stderr_thread);
         }
         if watchdog.finish() && stream.error.is_none() {
             stream.error = Some(format!(
@@ -184,17 +207,26 @@ fn session_args(cmd: &mut Command, resume: &str, system: &str, model: &str) {
 
 /// Wait for the child to exit; a non-zero exit becomes the error (its stderr,
 /// when it printed any).
-fn reap_child(app: &AppHandle, run_id: &str) -> Option<String> {
+fn reap_child(app: &AppHandle, run_id: &str, stderr_thread: std::thread::JoinHandle<String>) -> Option<String> {
     let mut c = app.state::<ClaudeCodeState>().children.lock().unwrap().remove(run_id)?;
-    let status = c.wait().ok()?;
+    // Bounded wait: a child that closed stderr but kept running must not pin
+    // this thread forever. SIGKILL after the grace period so it cannot linger.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        match c.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = c.kill();
+                break c.wait().ok()?;
+            }
+        }
+    };
+    let stderr = stderr_thread.join().unwrap_or_default();
     if status.success() {
         return None;
     }
-    let mut stderr = String::new();
-    if let Some(mut e) = c.stderr.take() {
-        let _ = e.read_to_string(&mut stderr);
-    }
-    Some(if stderr.is_empty() {
+    Some(if stderr.trim().is_empty() {
         "Claude Code exited unexpectedly.".into()
     } else {
         stderr.trim().to_string()

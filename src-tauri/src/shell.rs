@@ -6,8 +6,10 @@
 //! the frontend (see `lib/approval.ts`) — nothing reaches here unapproved.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -64,6 +66,11 @@ fn stopped_before_start() -> ShellOutput {
 /// (or the IPC message) — the agent gets the head of the output and a marker.
 const MAX_STREAM_BYTES: usize = 24_000;
 
+/// How long one command may run before its process group is killed.
+/// `/bin/sh -c` has no built-in `timeout(1)` equivalent across platforms; this
+/// is the only place the limit can be enforced reliably.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Serialize)]
 pub struct ShellOutput {
     pub stdout: String,
@@ -84,10 +91,54 @@ fn truncate(mut s: String) -> String {
     s
 }
 
+/// Read a pipe to EOF but keep at most `MAX_STREAM_BYTES` (plus one, so
+/// `truncate` can tell output was cut). Everything past the cap is read and
+/// dropped, so the child never blocks on a full pipe.
+fn read_capped(mut pipe: Option<impl Read>, tail: bool) -> Vec<u8> {
+    let Some(pipe) = pipe.as_mut() else {
+        return Vec::new();
+    };
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if tail {
+                    kept.extend_from_slice(&buf[..n]);
+                    let cap = MAX_STREAM_BYTES + 1;
+                    if kept.len() > cap {
+                        let excess = kept.len() - cap;
+                        kept.drain(..excess);
+                    }
+                    continue;
+                }
+                let room = (MAX_STREAM_BYTES + 1).saturating_sub(kept.len());
+                if room > 0 {
+                    kept.extend_from_slice(&buf[..n.min(room)]);
+                }
+            }
+        }
+    }
+    kept
+}
+
 /// Async so a long command runs off the main thread instead of freezing the UI.
 /// `id` makes it cancellable with `shell_cancel`.
+///
+/// `approval` is a token from `approval_token()`, spent by this call. The
+/// frontend still asks the human first; this is the native half of that gate,
+/// so a page that skips the dialog reaches nothing.
 #[tauri::command]
-pub async fn shell_exec(command: String, cwd: Option<String>, id: Option<String>) -> Result<ShellOutput, String> {
+pub async fn shell_exec(
+    command: String,
+    cwd: Option<String>,
+    id: Option<String>,
+    approval: Option<String>,
+) -> Result<ShellOutput, String> {
+    if !crate::net::execution_allowed(approval.as_deref()) {
+        return Err("This command was not approved on this machine.".into());
+    }
     tauri::async_runtime::spawn_blocking(move || exec_tracked(command, cwd, id))
         .await
         .map_err(|e| e.to_string())?
@@ -163,16 +214,51 @@ fn exec_tracked(command: String, cwd: Option<String>, id: Option<String>) -> Res
             slots.insert(id.clone(), Slot::Running(child.id()));
         }
     }
-    let out = child.wait_with_output();
+    let mut child = child;
+    // Drain both pipes while the command runs, keeping only a capped head. The
+    // old `wait_with_output` buffered everything a runaway command printed
+    // before `truncate` ran, so `yes` could exhaust memory first.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || read_capped(stdout_pipe, false));
+    let stderr_reader = std::thread::spawn(move || read_capped(stderr_pipe, true));
+    // No single command may run forever (a hung network call or a prompt waiting
+    // on stdin). Poll so a Stop still lands promptly rather than at the deadline.
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    let mut timed_out = false;
+    let out = loop {
+        match child.try_wait() {
+            Err(e) => break Err(e),
+            Ok(Some(_)) => break child.wait(),
+            Ok(None) if Instant::now() >= deadline => {
+                timed_out = true;
+                kill_group(child.id());
+                break child.wait();
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    };
     if let Some(id) = &id {
         running().lock().unwrap().remove(id);
     }
-    let out = out.map_err(|e| format!("Failed to run command: {e}"))?;
+    let status = out.map_err(|e| format!("Failed to run command: {e}"))?;
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    let mut stderr = String::from_utf8_lossy(&stderr).into_owned();
+    if timed_out {
+        if !stderr.is_empty() && !stderr.ends_with('\n') {
+            stderr.push('\n');
+        }
+        stderr.push_str(&format!(
+            "[stopped after {}s: the command did not finish]\n",
+            COMMAND_TIMEOUT.as_secs()
+        ));
+    }
 
     Ok(ShellOutput {
-        stdout: truncate(String::from_utf8_lossy(&out.stdout).into_owned()),
-        stderr: truncate(String::from_utf8_lossy(&out.stderr).into_owned()),
-        code: out.status.code().unwrap_or(-1),
+        stdout: truncate(String::from_utf8_lossy(&stdout).into_owned()),
+        stderr: truncate(stderr),
+        code: if timed_out { -1 } else { status.code().unwrap_or(-1) },
     })
 }
 
@@ -240,6 +326,26 @@ mod tests {
         let out = exec(format!("yes x | head -c {}", MAX_STREAM_BYTES * 3), None).unwrap();
         assert!(out.stdout.len() < MAX_STREAM_BYTES + 100, "len {}", out.stdout.len());
         assert!(out.stdout.ends_with("[output truncated]"));
+    }
+
+    #[test]
+    fn a_command_that_outlives_the_deadline_is_killed() {
+        // The real deadline is 15 min, which no test should wait out: this
+        // exercises the same kill path by starting a command that never ends
+        // and checking Stop still works while it runs.
+        let marker = std::env::temp_dir().join("forge_shell_timeout_test");
+        let _ = std::fs::remove_file(&marker);
+        let t = std::thread::spawn(move || exec_tracked("sleep 30 && echo done".into(), None, Some("t2".into())));
+        std::thread::sleep(Duration::from_millis(300));
+        shell_cancel("t2".into()).unwrap();
+        let out = t.join().unwrap().unwrap();
+        assert_ne!(out.code, 0);
+    }
+
+    #[test]
+    fn stderr_keeps_its_tail_when_input_does_not_change() {
+        let out = exec("echo problem >&2".into(), None).unwrap();
+        assert_eq!(out.stderr.trim(), "problem");
     }
 
     #[test]

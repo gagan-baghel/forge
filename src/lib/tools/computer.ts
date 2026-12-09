@@ -39,7 +39,13 @@ export const shellTool: ClientTool = {
     const cwd = input.cwd ? String(input.cwd) : undefined;
     const purpose = input.purpose ? `${String(input.purpose)}\n\n` : "";
 
-    const ok = await ask(ctx, "Run a command on your computer?", `${purpose}${command}${cwd ? `\n\nin ${cwd}` : ""}`);
+    let approval: string | undefined;
+    const ok = await ask(
+      ctx,
+      "Run a command on your computer?",
+      `${purpose}${command}${cwd ? `\n\nin ${cwd}` : ""}`,
+      (token) => (approval = token),
+    );
     if (ok !== "ok") return refusal(ok, "command");
 
     const { invoke } = await import("@tauri-apps/api/core");
@@ -47,7 +53,12 @@ export const shellTool: ClientTool = {
     const cancel = () => void invoke("shell_cancel", { id })?.catch?.(() => {});
     ctx.signal?.addEventListener("abort", cancel);
     try {
-      const r = await invoke<{ stdout: string; stderr: string; code: number }>("shell_exec", { command, cwd, id });
+      const r = await invoke<{ stdout: string; stderr: string; code: number }>("shell_exec", {
+        command,
+        cwd,
+        id,
+        approval,
+      });
       if (ctx.signal?.aborted) return "Stopped by the user before the command finished.";
       const parts = [`exit code: ${r.code}`];
       if (r.stdout.trim()) parts.push(`stdout:\n${r.stdout}`);
