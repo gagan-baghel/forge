@@ -475,6 +475,9 @@ export async function runAgentTurn(
   let pausedText = "";
   let container: string | undefined;
 
+  // Set when the loop runs out of steps while the model still wants a tool:
+  // the answer is incomplete, and the caller says so instead of ending quietly.
+  let hitStepLimit = false;
   for (let step = 0; step < maxSteps; step++) {
     // Keep every byte the model was shown; a trimmed history can point back here.
     recorded = await recordRequest(recordKey, step, messages, recorded);
@@ -545,10 +548,14 @@ export async function runAgentTurn(
     if (results.length === 0) for (const tu of clientToolUses) results.push(await call(tu));
     messages.push({ role: "user", content: results });
     pruneImages(messages);
+    if (step === maxSteps - 1) hitStepLimit = true;
   }
 
   const costUsd = costFor(model, totalIn, totalOut, settings.priceOverrides);
-  return { text: finalText, inputTokens: totalIn, outputTokens: totalOut, costUsd, untrusted: turn.untrusted };
+  const outText = hitStepLimit
+    ? `${finalText}${finalText ? "\n\n" : ""}Stopped after ${maxSteps} steps before finishing. Ask me to continue where I left off.`
+    : finalText;
+  return { text: outText, inputTokens: totalIn, outputTokens: totalOut, costUsd, untrusted: turn.untrusted };
 }
 
 /** Headless single-shot run (channels, schedules): a fresh conversation. */
