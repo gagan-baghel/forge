@@ -221,8 +221,14 @@ pub fn claude_code_install(app: tauri::AppHandle) -> Result<(), String> {
 /// The group is only signalled while the leader is still alive: once it has
 /// exited its pid (and so the group id) can be recycled, and `kill -- -<pid>`
 /// would then hit an unrelated process group.
-pub fn stop_child(mut child: Child) {
-    std::thread::spawn(move || {
+pub fn stop_child(child: Child) {
+    std::thread::spawn(move || stop_group(child));
+}
+
+/// The body of `stop_child`, callable in tests without a thread.
+fn stop_group(child: Child) {
+    let mut child = child;
+    {
         #[cfg(unix)]
         {
             let group = format!("-{}", child.id());
@@ -242,7 +248,7 @@ pub fn stop_child(mut child: Child) {
         }
         let _ = child.kill();
         let _ = child.wait();
-    });
+    }
 }
 
 #[tauri::command]

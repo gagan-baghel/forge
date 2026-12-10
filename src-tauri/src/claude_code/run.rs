@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -208,7 +208,12 @@ fn session_args(cmd: &mut Command, resume: &str, system: &str, model: &str) {
 /// Wait for the child to exit; a non-zero exit becomes the error (its stderr,
 /// when it printed any).
 fn reap_child(app: &AppHandle, run_id: &str, stderr_thread: std::thread::JoinHandle<String>) -> Option<String> {
-    let mut c = app.state::<ClaudeCodeState>().children.lock().unwrap().remove(run_id)?;
+    let c = app.state::<ClaudeCodeState>().children.lock().unwrap().remove(run_id)?;
+    reap(c, stderr_thread)
+}
+
+/// The body of `reap_child`, callable in tests without a Tauri app.
+fn reap(mut c: Child, stderr_thread: std::thread::JoinHandle<String>) -> Option<String> {
     // Bounded wait: a child that closed stderr but kept running must not pin
     // this thread forever. SIGKILL after the grace period so it cannot linger.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -274,5 +279,108 @@ impl Watchdog {
     pub(super) fn finish(&self) -> bool {
         self.finished.store(true, Ordering::Relaxed);
         self.timed_out.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod process_tests {
+    //! Real processes, real signals. A stub stands in for the CLI: the point
+    //! is Forge's own spawn/reap/stop handling, not the model.
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+
+    fn stub(script: &str) -> Child {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(script).stdout(Stdio::piped()).stderr(Stdio::piped());
+            // Same as the real spawn: own group, so the group kill is in play.
+            c.process_group(0);
+            c.spawn().expect("spawn stub")
+        }
+    }
+
+    fn stderr_of(c: &mut Child) -> std::thread::JoinHandle<String> {
+        let e = c.stderr.take();
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            if let Some(mut e) = e {
+                use std::io::Read;
+                let _ = e.read_to_string(&mut buf);
+            }
+            buf
+        })
+    }
+
+    #[test]
+    fn a_clean_exit_is_not_an_error() {
+        let mut c = stub("echo hi; exit 0");
+        let t = stderr_of(&mut c);
+        assert_eq!(reap(c, t), None);
+    }
+
+    #[test]
+    fn a_failed_exit_surfaces_its_stderr() {
+        let mut c = stub("echo 'auth expired' >&2; exit 3");
+        let t = stderr_of(&mut c);
+        assert_eq!(reap(c, t).as_deref(), Some("auth expired"));
+    }
+
+    #[test]
+    fn a_failure_with_no_stderr_still_reports_something() {
+        let mut c = stub("exit 1");
+        let t = stderr_of(&mut c);
+        assert_eq!(reap(c, t).as_deref(), Some("Claude Code exited unexpectedly."));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_kills_the_grandchildren_the_cli_started() {
+        use std::os::unix::process::CommandExt;
+        let pid_file = std::env::temp_dir().join(format!("forge-stop-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        // The stub backgrounds a grandchild, records its pid, then sleeps.
+        let mut c = Command::new("sh");
+        c.arg("-c")
+            .arg(format!("sleep 60 & echo $! > {}; wait", pid_file.display()))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = c.process_group(0).spawn().expect("spawn stub");
+
+        for _ in 0..100 {
+            if pid_file.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let grandchild: i32 = std::fs::read_to_string(&pid_file)
+            .expect("grandchild pid")
+            .trim()
+            .parse()
+            .unwrap();
+
+        crate::claude_code::stop_group(child);
+
+        let mut gone = false;
+        for _ in 0..100 {
+            if !alive(grandchild) {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_file(&pid_file);
+        assert!(gone, "the grandchild outlived the run it belonged to");
+    }
+
+    #[cfg(unix)]
+    fn alive(pid: i32) -> bool {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     }
 }

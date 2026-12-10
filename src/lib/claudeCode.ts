@@ -35,7 +35,7 @@ export async function detectClaudeCode(): Promise<ClaudeCodeInfo> {
 }
 
 /** Map raw CLI failures to actionable messages. */
-function friendlyCcError(raw: string): string {
+export function friendlyCcError(raw: string): string {
   if (/not logged in|please run \/login/i.test(raw)) {
     return "Claude Code isn't signed in on this machine. Run `claude` in a terminal and sign in, then add a background-run token in Settings → Runtime.";
   }
