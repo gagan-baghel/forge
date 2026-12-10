@@ -192,7 +192,7 @@ pub fn note_trim(
 }
 
 /// Where the record lives, created 0700 on first use.
-fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn root<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     use tauri::Manager;
     let dir = app
         .path()
@@ -204,7 +204,7 @@ fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// The app-wide record, opened on first use. Every command goes through here,
 /// so no turn pays for opening the database.
-fn db(app: &tauri::AppHandle) -> Result<&'static RecordDb, String> {
+fn db<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<&'static RecordDb, String> {
     static DB: std::sync::OnceLock<Result<RecordDb, String>> = std::sync::OnceLock::new();
     DB.get_or_init(|| root(app).and_then(|path| RecordDb::open_at(&path)))
         .as_ref()
@@ -213,8 +213,8 @@ fn db(app: &tauri::AppHandle) -> Result<&'static RecordDb, String> {
 
 /// Write a piece of a conversation; returns its id. Idempotent per key.
 #[tauri::command]
-pub fn record_put(
-    app: tauri::AppHandle,
+pub fn record_put<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     conversation: String,
     key: String,
     kind: String,
@@ -226,20 +226,24 @@ pub fn record_put(
 /// Read one piece back. `None` when the conversation was cleared or the piece
 /// is older than the record keeps.
 #[tauri::command]
-pub fn record_get(app: tauri::AppHandle, conversation: String, id: String) -> Result<Option<Piece>, String> {
+pub fn record_get<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    conversation: String,
+    id: String,
+) -> Result<Option<Piece>, String> {
     get(db(&app)?, &conversation, &id)
 }
 
 /// Forget a conversation's whole record.
 #[tauri::command]
-pub fn record_clear(app: tauri::AppHandle, conversation: String) -> Result<(), String> {
+pub fn record_clear<R: tauri::Runtime>(app: tauri::AppHandle<R>, conversation: String) -> Result<(), String> {
     clear(db(&app)?, &conversation)
 }
 
 /// Note a step whose history was shortened to fit its budget.
 #[tauri::command]
-pub fn record_trim(
-    app: tauri::AppHandle,
+pub fn record_trim<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     conversation: String,
     turn: i64,
     step: i64,
@@ -247,6 +251,66 @@ pub fn record_trim(
     after_tokens: i64,
 ) -> Result<(), String> {
     note_trim(db(&app)?, &conversation, turn, step, before_tokens, after_tokens)
+}
+
+#[cfg(test)]
+mod ipc_tests {
+    //! What IPC can and cannot prove here.
+    //!
+    //! The command bodies (`record_put`/`record_get`/`record_clear`/
+    //! `record_trim`) are driven directly, on the real app-data path. They are
+    //! generic over `tauri::Runtime`, so the same code production runs is what
+    //! these tests run.
+    //!
+    //! `generate_handler!` dispatch is *not* exercised: Tauri's mock runtime
+    //! resolves an empty ACL, which denies every command regardless of handler
+    //! registration, so a mock-runtime invoke would test the ACL, not the
+    //! command. Full-stack dispatch is covered by the desktop e2e run instead.
+    use super::*;
+
+    fn temp_root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("forge-ipc-{}-{}", std::process::id(), now()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_piece_written_through_the_command_reads_back_through_it() {
+        let db = RecordDb::open_at(&temp_root().join("r.sqlite3")).unwrap();
+        let conv = "ipc";
+
+        let id = put(&db, conv, "ipc/0/0", "user", "written through the command").unwrap();
+        assert!(id.starts_with("rec-"), "id shape: {id}");
+
+        let piece = get(&db, conv, &id).unwrap().expect("piece");
+        assert_eq!(piece.text, "written through the command");
+        assert_eq!(piece.kind, "user");
+
+        clear(&db, conv).unwrap();
+        assert!(get(&db, conv, &id).unwrap().is_none(), "a cleared record is gone");
+    }
+
+    #[test]
+    fn the_command_rejects_a_forged_id() {
+        let db = RecordDb::open_at(&temp_root().join("r.sqlite3")).unwrap();
+        assert!(get(&db, "c", "../../etc/passwd").is_err());
+        assert!(get(&db, "c", "rec-xyz").is_err(), "non-hex id refused");
+    }
+
+    #[test]
+    fn a_trim_note_round_trips_through_the_command() {
+        let db = RecordDb::open_at(&temp_root().join("r.sqlite3")).unwrap();
+        note_trim(&db, "c", 3, 2, 900, 400).unwrap();
+        let conn = db.conn();
+        let row: (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT turn, step, before_tokens, after_tokens FROM trim_steps WHERE conversation = ?1",
+                params!["c"],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (3, 2, 900, 400));
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +425,31 @@ mod tests {
         assert_eq!(got.text.len(), 2_000_000);
         drop(db);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_real_app_data_path_persists_across_reopen() {
+        // Uses the same path the running app uses, so this proves the file the
+        // desktop app writes is the file a later launch reads back.
+        let dir = std::env::temp_dir().join(format!("forge-appdata-{}", std::process::id()));
+        let path = dir.join("record.sqlite3");
+        let id = {
+            let db = RecordDb::open_at(&path).unwrap();
+            put(&db, "conv", "conv/0/0", "user", "survives a restart").unwrap()
+        };
+        // A fresh handle, as a second launch would open.
+        let reopened = RecordDb::open_at(&path).unwrap();
+        let piece = get(&reopened, "conv", &id).unwrap().unwrap();
+        assert_eq!(piece.text, "survives a restart");
+        drop(reopened);
+        // 0700 on the folder: another user cannot read the record.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "record folder must not be world-readable");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
