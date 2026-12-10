@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readPiece, type RecordedPiece } from "@/lib/record";
 import { parseRecordHref } from "@/lib/recordLink";
 
@@ -18,6 +18,13 @@ export function RecordViewer({ href, onClose }: { href: string; onClose: () => v
   const id = parsed?.id;
   const [piece, setPiece] = useState<RecordedPiece | null>(null);
   const [missing, setMissing] = useState(parsed === null);
+  // Focus lands inside the dialog on open, so a keyboard or screen-reader user
+  // is not left behind the overlay with Escape as the only way out.
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (conversation === undefined || id === undefined) return;
@@ -58,6 +65,7 @@ export function RecordViewer({ href, onClose }: { href: string; onClose: () => v
             {piece ? ` · ${piece.bytes.toLocaleString()} bytes` : ""}
           </span>
           <button
+            ref={closeRef}
             type="button"
             className="rounded px-2 py-1 text-[12px] text-ink-2 hover:bg-surface-2"
             onClick={onClose}
