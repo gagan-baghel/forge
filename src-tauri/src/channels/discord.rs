@@ -233,10 +233,8 @@ mod tests {
             let mut req = server.recv().expect("request");
             let mut seen = format!("{} {}", req.method(), req.url());
             let mut buf = String::new();
-            use std::io::Read;
             {
-            let mut r = req.as_reader();
-            let _ = r.read_to_string(&mut buf);
+                let _ = req.as_reader().read_to_string(&mut buf);
             }
             seen.push('\n');
             seen.push_str(&buf);
@@ -278,12 +276,8 @@ mod tests {
         let (root, handle) = serve_once(200, r#"{"id":"9001"}"#);
         std::env::set_var("FORGE_DISCORD_API", &root);
 
-        let id = tauri::async_runtime::block_on(discord_send_bot(
-            "tok".into(),
-            "chan7".into(),
-            "hello".into(),
-        ))
-        .unwrap();
+        let id =
+            tauri::async_runtime::block_on(discord_send_bot("tok".into(), "chan7".into(), "hello".into())).unwrap();
         assert_eq!(id, "9001");
         let seen = handle.join().unwrap();
         assert!(seen.starts_with("POST /channels/chan7/messages"), "got: {seen}");

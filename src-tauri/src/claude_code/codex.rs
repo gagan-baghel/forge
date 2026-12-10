@@ -223,4 +223,48 @@ mod tests {
             ("Final answer", 15, 3)
         );
     }
+
+    #[test]
+    fn a_failed_turn_reports_its_reason() {
+        for event in [
+            json!({"type":"turn.failed","error":{"message":"context window exceeded"}}),
+            json!({"type":"error","message":"rate limited"}),
+        ] {
+            let mut state = StreamState::new("t".into(), String::new());
+            apply_event(&mut state, &event);
+            assert!(state.error.is_some(), "no error from {event}");
+        }
+    }
+
+    #[test]
+    fn a_transient_error_before_the_turn_succeeds_is_cleared() {
+        let mut state = StreamState::new("t".into(), String::new());
+        apply_event(&mut state, &json!({"type":"error","message":"reconnecting"}));
+        apply_event(
+            &mut state,
+            &json!({"type":"item.completed","item":{"type":"agent_message","text":"done"}}),
+        );
+        apply_event(&mut state, &json!({"type":"turn.completed","usage":{}}));
+        assert_eq!(state.error, None);
+    }
+
+    #[test]
+    fn an_unrecognised_event_changes_nothing() {
+        let mut state = StreamState::new("t".into(), String::new());
+        apply_event(&mut state, &json!({"type":"item.started","item":{"type":"reasoning"}}));
+        apply_event(&mut state, &json!({}));
+        assert!(state.text.is_empty() && state.error.is_none());
+    }
+
+    #[test]
+    fn a_failed_turn_keeps_the_text_it_already_streamed() {
+        let mut state = StreamState::new("t".into(), String::new());
+        apply_event(
+            &mut state,
+            &json!({"type":"item.completed","item":{"type":"agent_message","text":"partial"}}),
+        );
+        apply_event(&mut state, &json!({"type":"turn.failed","error":{"message":"boom"}}));
+        assert_eq!(state.text, "partial");
+        assert!(state.error.is_some());
+    }
 }
