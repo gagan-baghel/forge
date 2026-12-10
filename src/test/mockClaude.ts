@@ -5,7 +5,7 @@ import { vi } from "vitest";
  * the way the Anthropic Messages API does. Each object becomes a
  * `data: {json}\n\n` frame. Matches what `streamMessage`/`streamChat` parse.
  */
-function sseResponse(events: unknown[]) {
+export function sseResponse(events: unknown[]) {
   const enc = new TextEncoder();
   const frames = events.map((e) => enc.encode(`data: ${JSON.stringify(e)}\n\n`));
   let i = 0;
