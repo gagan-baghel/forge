@@ -9,7 +9,7 @@ import { errorMessage } from "../runError";
 import { sendImageToChannel } from "../tools";
 import { useConversations } from "@/stores/conversations";
 import { useSettings } from "@/stores/settings";
-import { settleWhere } from "./approvals";
+import { settleWhere, trustKey, pendingActions } from "./approvals";
 import { removeOwner } from "./pairing";
 import { abortChat } from "./runs";
 import { chatKeyOf, isPack, quiet, rt, sendText, type Host, type InboundMessage } from "./send";
@@ -19,6 +19,7 @@ export const HELP = [
   "Just message me what you need — I'll do it and report back.",
   "In a pack, start with @Name to pick who answers.",
   "",
+  "/pending — show approval requests waiting for you",
   "/status — what I'm doing, and whether remote control is on",
   "/stop — stop the current task",
   "/new — start a fresh conversation",
@@ -38,9 +39,9 @@ export interface CommandContext {
 
 type Command = (c: CommandContext) => void | Promise<void>;
 
-function remoteState({ host, channel, chatKey }: CommandContext): string {
+function remoteState({ host, channel, chatKey, ref }: CommandContext): string {
   const settings = useSettings.getState();
-  const until = rt().trustUntil[chatKey] ?? 0;
+  const until = rt().trustUntil[trustKey(ref)] ?? 0;
   const busy = !!rt().busy[chatKey];
   const labels = { "claude-code": "Claude Code", api: "Claude API", codex: "Codex CLI" };
   const who = isPack(host)
@@ -63,6 +64,7 @@ const help: Command = ({ host, ref }) =>
 const COMMANDS: Record<string, Command> = {
   start: help,
   help,
+  pending: ({ ref }) => quiet(sendText(ref, pendingActions(ref).join("\n") || "No approval requests waiting for you.")),
   status: (c) => quiet(sendText(c.ref, remoteState(c))),
   stop: ({ ref, chatKey }) => {
     settleWhere((r) => chatKeyOf(r) === chatKey, "no");
@@ -75,6 +77,7 @@ const COMMANDS: Record<string, Command> = {
     quiet(sendText(ref, "Started a fresh conversation."));
   },
   lock: ({ ref, chatKey }) => {
+    rt().setTrust(trustKey(ref), null);
     rt().setTrust(chatKey, null);
     quiet(sendText(ref, "🔒 Locked — every action asks you first again."));
   },

@@ -68,7 +68,7 @@ export function RuntimeSection() {
           selected={runtime === "codex"}
           onSelect={() => setRuntime("codex")}
           title="Codex CLI (ChatGPT)"
-          body="Uses your ChatGPT sign-in and its Codex allowance."
+          body="Uses your ChatGPT sign-in. Enable Files to search folders or Computer to run commands and control the desktop with approval."
           badge={
             <Badge tone={codexStatus?.signed_in ? "success" : "warn"}>
               {!desktop

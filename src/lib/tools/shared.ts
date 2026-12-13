@@ -4,7 +4,7 @@ import type { ToolContext } from "./types";
 
 /** Ask for approval in whatever way this turn's context calls for. */
 export function ask(ctx: ToolContext, title: string, body: string) {
-  return approve({ title, body, turn: ctx.turn, channel: ctx.channel, agentId: ctx.agent.id });
+  return approve({ title, body, turn: ctx.turn, channel: ctx.channel, agentId: ctx.agent.id, signal: ctx.signal });
 }
 
 /**
@@ -15,9 +15,9 @@ export function ask(ctx: ToolContext, title: string, body: string) {
  */
 export function refusal(result: ApprovalResult, action: string): string {
   return result === "timeout"
-    ? `Nobody answered the approval prompt on the user's computer in time, so this ${action} did not happen. ` +
+    ? `Error: Nobody answered the approval prompt in time, so this ${action} did not happen. ` +
         `Say exactly that — do not claim the user refused, and do not retry.`
-    : `The user denied this ${action}. Do not retry it; ask what they'd prefer instead.`;
+    : `Error: This ${action} was denied or could not be approved. Do not retry it; ask what they'd prefer instead.`;
 }
 
 /** Call a Tauri command. Imported lazily so the web build never loads it. */

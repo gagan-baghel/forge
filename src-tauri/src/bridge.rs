@@ -46,7 +46,7 @@ struct RunTools {
 #[derive(Default)]
 pub struct Inner {
     runs: Mutex<HashMap<String, RunTools>>,
-    pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+    pending: Mutex<HashMap<u64, (String, mpsc::Sender<Value>)>>,
     next_call: AtomicU64,
 }
 
@@ -130,6 +130,19 @@ impl BridgeState {
 
     pub fn unregister(&self, run_id: &str) {
         self.inner.runs.lock().unwrap().remove(run_id);
+        self.inner
+            .pending
+            .lock()
+            .unwrap()
+            .retain(|_, (owner, _)| owner != run_id);
+    }
+    pub fn waiting(&self, run_id: &str) -> bool {
+        self.inner
+            .pending
+            .lock()
+            .unwrap()
+            .values()
+            .any(|(owner, _)| owner == run_id)
     }
 }
 
@@ -243,10 +256,13 @@ fn dispatch(run_id: &str, msg: &Value, id: Value, inner: &Arc<Inner>, emit: &Emi
             rpc_result(id, json!({ "tools": tools }))
         }
         "tools/call" => {
-            if !inner.runs.lock().unwrap().contains_key(run_id) {
-                return rpc_error(id, -32602, "This run has finished.");
-            }
             let name = msg["params"]["name"].as_str().unwrap_or("").to_string();
+            let allowed = inner.runs.lock().unwrap().get(run_id).is_some_and(|run| {
+                (name == PERMISSION_TOOL && run.approvals) || run.tools.iter().any(|t| t["name"] == name)
+            });
+            if !allowed {
+                return rpc_error(id, -32602, "Tool unavailable for this run.");
+            }
             let args = msg["params"]["arguments"].clone();
             rpc_result(id, forward_call(run_id, name, args, inner, emit))
         }
@@ -258,7 +274,7 @@ fn dispatch(run_id: &str, msg: &Value, id: Value, inner: &Arc<Inner>, emit: &Emi
 fn forward_call(run_id: &str, name: String, args: Value, inner: &Arc<Inner>, emit: &Emit) -> Value {
     let call_id = inner.next_call.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
-    inner.pending.lock().unwrap().insert(call_id, tx);
+    inner.pending.lock().unwrap().insert(call_id, (run_id.to_owned(), tx));
     emit(
         inner.clone(),
         BridgeCall {
@@ -294,7 +310,7 @@ pub fn bridge_respond(state: State<BridgeState>, call_id: u64, content: Value, i
 }
 
 fn respond(inner: &Inner, call_id: u64, content: Value, is_error: bool) {
-    if let Some(tx) = inner.pending.lock().unwrap().remove(&call_id) {
+    if let Some((_, tx)) = inner.pending.lock().unwrap().remove(&call_id) {
         let _ = tx.send(json!({ "content": content, "isError": is_error }));
     }
 }
@@ -422,17 +438,23 @@ mod tests {
 
     #[test]
     fn permission_tool_is_listed_only_when_approvals_are_on() {
-        let names = |inner: &Inner| -> Vec<String> {
-            let runs = inner.runs.lock().unwrap();
-            let run = runs.get("r").unwrap();
-            let mut tools = run.tools.clone();
-            if run.approvals {
-                tools.push(permission_tool_def());
+        let emit: Emit = Arc::new(|_, _| panic!("unexpected tool dispatch"));
+        for approvals in [true, false] {
+            let inner = Arc::new(inner_with("r", approvals));
+            let list = dispatch("r", &json!({"method":"tools/list"}), json!(1), &inner, &emit);
+            let names: Vec<_> = list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names.contains(&PERMISSION_TOOL), approvals);
+            assert!(names.contains(&"remember"));
+            for (run, tool) in [("r", "run_shell"), ("stale", "remember")] {
+                let call = json!({"method":"tools/call", "params":{"name":tool}});
+                assert_eq!(dispatch(run, &call, json!(2), &inner, &emit)["error"]["code"], -32602);
             }
-            tools.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
-        };
-        assert_eq!(names(&inner_with("r", true)), vec!["remember", PERMISSION_TOOL]);
-        assert_eq!(names(&inner_with("r", false)), vec!["remember"]);
+        }
     }
 
     #[test]

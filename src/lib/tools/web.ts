@@ -19,12 +19,24 @@ export const httpTool: ClientTool = {
       required: ["url"],
     },
   },
-  run: async (input) => {
+  run: async (input, ctx) => {
+    const method = String(input.method ?? "GET").toUpperCase();
+    const url = String(input.url);
     const r = await httpFetch({
-      method: input.method as string | undefined,
-      url: String(input.url),
+      method,
+      url,
       headers: input.headers as Record<string, string> | undefined,
       body: input.body as string | undefined,
+      signal: ctx.signal,
+      prompt: {
+        agentId: ctx.agent.id,
+        channel: ctx.channel,
+        turn: ctx.turn,
+        signal: ctx.signal,
+        title: `Allow ${method} request?`,
+        body: `${method} ${url}`,
+        confirmLabel: "Send",
+      },
     });
     return `HTTP ${r.status}\n${r.body.slice(0, RESPONSE_LIMIT)}`;
   },

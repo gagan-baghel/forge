@@ -134,6 +134,7 @@ export function enqueue(host: Host, ref: ChannelRef, msg: InboundMessage): void 
     const channel = hostChannels(current).find(
       (c) =>
         channelKey(current.id, c.id) === ref.key &&
+        c.status === "active" &&
         c.token === ref.token &&
         c.owners?.some((owner) => owner.id === msg.sender_id && owner.chatId === msg.chat_id),
     );

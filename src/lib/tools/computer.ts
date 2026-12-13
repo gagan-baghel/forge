@@ -7,7 +7,7 @@
  */
 import { isDesktop } from "../platform";
 import { errorMessage } from "../runError";
-import type { ChannelRef } from "../approval";
+import { nativeApproval, type ChannelRef } from "../approval";
 import { ask, native, plural, refusal, str } from "./shared";
 import type { ClientTool } from "./types";
 
@@ -43,11 +43,17 @@ export const shellTool: ClientTool = {
     if (ok !== "ok") return refusal(ok, "command");
 
     const { invoke } = await import("@tauri-apps/api/core");
+    const approval = await nativeApproval({ kind: "shell", command, cwd }, ctx.signal);
     const id = `sh-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const cancel = () => void invoke("shell_cancel", { id })?.catch?.(() => {});
     ctx.signal?.addEventListener("abort", cancel);
     try {
-      const r = await invoke<{ stdout: string; stderr: string; code: number }>("shell_exec", { command, cwd, id });
+      const r = await invoke<{ stdout: string; stderr: string; code: number }>("shell_exec", {
+        command,
+        cwd,
+        id,
+        approval,
+      });
       if (ctx.signal?.aborted) return "Stopped by the user before the command finished.";
       const parts = [`exit code: ${r.code}`];
       if (r.stdout.trim()) parts.push(`stdout:\n${r.stdout}`);

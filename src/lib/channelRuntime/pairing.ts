@@ -42,6 +42,9 @@ export function checkPairCode(key: string, guess: string): "ok" | "wrong" | "non
 
 export function removeOwner(hostId: string, channel: Channel, ownerId: string): void {
   const key = channelKey(hostId, channel.id);
+  for (const owner of channel.owners ?? []) {
+    if (owner.id === ownerId) rt().setTrust(`${key}:${owner.chatId}:${owner.id}`, null);
+  }
   settleWhere((ref) => ref.key === key && ref.senderId === ownerId, "no");
   useGaps.getState().upsertChannel(hostId, {
     ...channel,

@@ -40,7 +40,10 @@ beforeEach(() => {
   useSettings.setState({ apiKey: "test-key", runtime: "api" });
   (window as any).__TAURI_INTERNALS__ = {};
   invoke.mockReset();
-  invoke.mockResolvedValue({ stdout: "Desktop\nDocuments", stderr: "", code: 0 });
+  // The approval dialog mints a native token; any other command is answered below.
+  invoke.mockImplementation(async (cmd: string) =>
+    cmd === "approval_token" ? "test-token" : { stdout: "Desktop\nDocuments", stderr: "", code: 0 },
+  );
 });
 
 afterEach(() => {
@@ -63,13 +66,19 @@ describe("computer use (end to end)", () => {
     expect(await screen.findByText("Run a command on your computer?")).toBeInTheDocument();
     expect(screen.getByText(/ls ~/)).toBeInTheDocument();
     expect(screen.getByText(/list the home directory/)).toBeInTheDocument();
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("shell_exec", expect.anything());
 
     await user.click(screen.getByRole("button", { name: "Run" }));
 
-    // Only now does it reach the shell, with the command the user actually saw.
-    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    expect(invoke).toHaveBeenCalledWith("shell_exec", { command: "ls ~", cwd: undefined, id: expect.any(String) });
+    // Only now does it reach the shell, with the command the user actually saw
+    // and the token the dialog minted for it.
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("shell_exec", expect.anything()));
+    expect(invoke).toHaveBeenCalledWith("shell_exec", {
+      command: "ls ~",
+      cwd: undefined,
+      id: expect.any(String),
+      approval: "test-token",
+    });
 
     // The tool result is fed back and the agent answers from it.
     expect(await screen.findByText("You have Desktop and Documents.")).toBeInTheDocument();
@@ -95,6 +104,6 @@ describe("computer use (end to end)", () => {
     await user.click(screen.getByRole("button", { name: "Deny" }));
 
     expect(await screen.findByText("Understood — I won't do that.")).toBeInTheDocument();
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("shell_exec", expect.anything());
   });
 });

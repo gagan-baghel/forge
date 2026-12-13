@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { resetStores } from "@/test/reset";
 import { streamMessage } from "@/lib/claude";
-import { pruneImages, runAgentHeadless } from "@/lib/agentRun";
+import { pruneImages, runAgentHeadless, runAgentTurn } from "@/lib/agentRun";
 import { buildTools } from "@/lib/tools";
-import { mockStreamingFetch, textTurn } from "@/test/mockClaude";
+import { mockStreamingFetch, textTurn, toolTurn } from "@/test/mockClaude";
 import { useSettings } from "@/stores/settings";
 import { useGaps } from "@/stores/gaps";
 import type { Agent } from "@/types/domain";
@@ -83,6 +83,39 @@ describe("agent loop", () => {
   });
 });
 
+describe("step limit", () => {
+  it("says the answer was cut off instead of ending silently", async () => {
+    const gap = useGaps.getState().createGap({ name: "Pack", description: "" });
+    const agent = useGaps.getState().addAgent(gap.id, { name: "Scout", role: "Researcher" });
+    // The tool must be one this agent can actually run, or the loop ends on step one.
+    useGaps.getState().updateAgent(agent.id, {
+      skills: [{ id: "files", name: "files", kind: "files", description: "", enabled: true } as any],
+    });
+    const withTools = useGaps
+      .getState()
+      .gaps.flatMap((g) => g.agents)
+      .find((a) => a.id === agent.id)!;
+    // Every step asks for another tool, so the loop can never finish naturally.
+    mockStreamingFetch(Array.from({ length: 10 }, () => toolTurn("list_files", { path: "." })));
+
+    const res = await runAgentTurn(withTools, [{ id: "u", role: "user", content: "go", createdAt: 1 }], {
+      onText: () => {},
+      maxSteps: 2,
+    });
+
+    expect(res.text).toContain("Stopped after 2 steps");
+  });
+
+  it("adds nothing when the turn finishes within its steps", async () => {
+    const gap = useGaps.getState().createGap({ name: "Pack", description: "" });
+    const agent = useGaps.getState().addAgent(gap.id, { name: "Scout", role: "Researcher" });
+    mockStreamingFetch([textTurn("all done")]);
+
+    const res = await runAgentHeadless(agent, "go");
+    expect(res.text).toBe("all done");
+  });
+});
+
 describe("pruneImages", () => {
   const img = { type: "image", source: { type: "base64", media_type: "image/png", data: "x" } };
   const step = (id: string) => [
@@ -132,6 +165,7 @@ describe("new tools", () => {
   });
 
   it("gives the files skill a way to browse folders", () => {
-    expect(types(mk("claude-opus-5-5", ["files"]))).toEqual(["read_file", "list_files"]);
+    // read_record lets a compressed stub be fetched back.
+    expect(types(mk("claude-opus-5-5", ["files"]))).toEqual(["read_file", "list_files", "search_files", "read_record"]);
   });
 });

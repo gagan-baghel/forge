@@ -53,15 +53,3 @@ export function webFetchToolType(model: string): string {
 /** Thinking depth and overall token spend. `high` is the API default. */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export const DEFAULT_EFFORT: Effort = "high";
-
-/**
- * A cheap model for mechanical work — titles, classification, short rewrites —
- * so simple calls don't pay Opus rates. Reasoning stays on the agent's own
- * model: the user picked it, and quietly downgrading their agent is not ours
- * to decide.
- */
-export const UTILITY_MODEL = "claude-haiku-5-5";
-
-export function routeModel(kind: "utility" | "reasoning", agentModel: string): string {
-  return kind === "utility" ? UTILITY_MODEL : agentModel;
-}

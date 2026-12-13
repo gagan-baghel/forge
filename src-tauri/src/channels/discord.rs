@@ -170,10 +170,14 @@ pub async fn discord_send_bot(token: String, channel_id: String, text: String) -
                 .post(&format!("{}/channels/{channel_id}/messages", discord_api()))
                 .set("Authorization", &format!("Bot {}", token.trim()))
                 .send_json(ureq::json!({ "content": chunk, "allowed_mentions": { "parse": [] } }))
-                .map_err(|e| format!("discord send failed: {e}"))?;
+                .map_err(|e| redact(e, &token))?;
             let json: serde_json::Value =
                 serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or_default();
-            last = json["id"].as_str().unwrap_or("").to_string();
+            last = json["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("Discord did not confirm delivery.")?
+                .to_string();
         }
         Ok(last)
     })
@@ -190,7 +194,7 @@ pub async fn discord_send(webhook: String, text: String) -> Result<(), String> {
             agent
                 .post(&webhook)
                 .send_json(ureq::json!({ "content": chunk }))
-                .map_err(|e| format!("discord send failed: {e}"))?;
+                .map_err(|e| redact(e, &webhook))?;
         }
         Ok(())
     })
@@ -210,7 +214,7 @@ pub async fn discord_send_file(token: String, channel_id: String, path: String) 
             .set("Authorization", &format!("Bot {}", token.trim()))
             .set("Content-Type", &content_type)
             .send_bytes(&body)
-            .map_err(|e| format!("discord file send failed: {e}"))?;
+            .map_err(|e| redact(format!("discord file send failed: {e}"), &token))?;
         Ok(())
     })
     .await
@@ -220,6 +224,71 @@ pub async fn discord_send_file(token: String, channel_id: String, path: String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `FORGE_DISCORD_API` is process-wide, so these two tests must not overlap.
+    static API_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A throwaway HTTP server that answers every request with one canned body,
+    /// so the real ureq call path is exercised without reaching Discord.
+    fn serve_once(status: u16, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
+        let port = server.server_addr().to_ip().expect("ip").port();
+        let handle = std::thread::spawn(move || {
+            let mut req = server.recv().expect("request");
+            let mut seen = format!("{} {}", req.method(), req.url());
+            let mut buf = String::new();
+            {
+                let _ = req.as_reader().read_to_string(&mut buf);
+            }
+            seen.push('\n');
+            seen.push_str(&buf);
+            let resp = tiny_http::Response::from_string(body).with_status_code(status);
+            req.respond(resp).expect("respond");
+            seen
+        });
+        (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    #[test]
+    fn discord_send_file_never_prints_the_bot_token() {
+        let _env = API_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        // A server that answers 500 fast: this is about the error text, not the wait.
+        let (root, handle) = serve_once(500, r#"{"message":"boom"}"#);
+        std::env::set_var("FORGE_DISCORD_API", &root);
+        let dir = std::env::temp_dir().join(format!("forge-discord-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("note.txt");
+        std::fs::write(&path, b"hello").unwrap();
+
+        let err = tauri::async_runtime::block_on(discord_send_file(
+            "SECRET-TOKEN".into(),
+            "chan".into(),
+            path.to_string_lossy().to_string(),
+        ))
+        .unwrap_err();
+        assert!(err.contains("discord file send failed"), "got: {err}");
+        assert!(!err.contains("SECRET-TOKEN"), "token leaked: {err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        handle.join().unwrap();
+        std::env::remove_var("FORGE_DISCORD_API");
+    }
+
+    #[test]
+    fn discord_send_bot_posts_the_chunk_and_returns_its_id() {
+        let _env = API_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (root, handle) = serve_once(200, r#"{"id":"9001"}"#);
+        std::env::set_var("FORGE_DISCORD_API", &root);
+
+        let id =
+            tauri::async_runtime::block_on(discord_send_bot("tok".into(), "chan7".into(), "hello".into())).unwrap();
+        assert_eq!(id, "9001");
+        let seen = handle.join().unwrap();
+        assert!(seen.starts_with("POST /channels/chan7/messages"), "got: {seen}");
+        assert!(seen.contains("\"content\":\"hello\""), "got: {seen}");
+        std::env::remove_var("FORGE_DISCORD_API");
+    }
+
     #[test]
     fn discord_ignores_bots_and_strips_the_bot_mention() {
         let bot = serde_json::json!({ "author": { "id": "1", "bot": true }, "content": "hi" });

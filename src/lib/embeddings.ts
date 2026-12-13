@@ -82,6 +82,19 @@ function openDb(): Promise<IDBDatabase | null> {
 }
 
 /** IndexedDB, not localStorage: thousands of 1.5 KB vectors would blow its ~5 MB cap. */
+export async function clearVectors() {
+  cache.clear();
+  if (typeof indexedDB === "undefined") return;
+  const db = await openDb();
+  if (!db) throw new Error("Could not open the local knowledge index.");
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    tx.objectStore(DB_STORE).clear();
+  });
+}
+
 const indexedDbStore: VectorStore = {
   async get(key) {
     const db = await openDb();

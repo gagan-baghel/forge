@@ -28,6 +28,22 @@ interface PendingApproval {
 
 const pending = new Map<string, PendingApproval>();
 
+/** A shared Discord channel may have several paired users. Trust belongs to one. */
+export const trustKey = (ref: ChannelRef) => (ref.senderId ? chatKeyOf(ref) + ":" + ref.senderId : chatKeyOf(ref));
+
+export function revokeChannel(key: string) {
+  settleWhere((ref) => ref.key === key, "no");
+  for (const saved of Object.keys(rt().trustUntil)) {
+    if (saved.startsWith(key + ":")) rt().setTrust(saved, null);
+  }
+}
+
+export function pendingActions(ref: ChannelRef) {
+  return [...pending]
+    .filter(([, p]) => matchesRecipient(p.ref, ref))
+    .map(([id, p]) => `${p.title} — approve ${id} or deny ${id}`);
+}
+
 const LABELS: Record<Decision, string> = {
   ok: "✅ Approved",
   trust: "⏱ Approved — actions run without asking for 15 min (/lock to end)",
@@ -45,7 +61,7 @@ export function settle(id: string, decision: Decision): boolean {
   pending.delete(id);
   clearTimeout(p.timer);
   rt().removeApproval(id);
-  if (decision === "trust") rt().setTrust(chatKeyOf(p.ref), Date.now() + TRUST_MS);
+  if (decision === "trust") rt().setTrust(trustKey(p.ref), Date.now() + TRUST_MS);
   const label = LABELS[decision];
   if (p.messageId) quiet(updateText(p.ref, p.messageId, `${label}: ${p.title}`));
   rt().log(p.ref.key, "approval", `${label}: ${p.title}`);
@@ -73,15 +89,23 @@ const matchesRecipient = (expected: ChannelRef, actual: ChannelRef) =>
 
 /** Ask the owner's phone. Registered as the remote approver on init. */
 export async function remoteApprove(req: ApprovalRequest & { channel: ChannelRef }): Promise<ApprovalResult> {
+  if (req.signal?.aborted) return "denied";
   const ref = req.channel;
-  const until = rt().trustUntil[chatKeyOf(ref)] ?? 0;
+  const until = rt().trustUntil[trustKey(ref)] ?? 0;
 
   // Inside a trust window: run, but say what ran. Outside content in this
   // turn voids the window — that is exactly when an injected instruction
   // would try to ride it.
   if (until > Date.now() && !req.turn?.untrusted && !req.fresh) {
     const note = `▶ ${req.title.replace(/\?$/, "")}\n${req.body.slice(0, AUTO_APPROVED_BODY_CHARS)}`;
-    quiet(sendText(ref, note));
+    try {
+      await sendText(ref, note);
+    } catch {
+      rt().setError(ref.key, "Could not announce this action. Check the bot’s channel permissions.");
+      return "denied";
+    }
+    if (req.signal?.aborted || (rt().trustUntil[trustKey(ref)] ?? 0) <= Date.now() || req.turn?.untrusted)
+      return "denied";
     rt().log(ref.key, "approval", `Auto-approved (trust window): ${req.title}`);
     return "ok";
   }
@@ -101,7 +125,19 @@ export async function remoteApprove(req: ApprovalRequest & { channel: ChannelRef
 
   return new Promise<ApprovalResult>((resolve) => {
     const timer = setTimeout(() => settle(id, "timeout"), REMOTE_APPROVAL_TIMEOUT_MS);
-    const request: PendingApproval = { ref, title: req.title, messageId: "", resolve, timer, fresh: req.fresh };
+    const cancel = () => settle(id, "no");
+    const request: PendingApproval = {
+      ref,
+      title: req.title,
+      messageId: "",
+      resolve: (result) => {
+        req.signal?.removeEventListener("abort", cancel);
+        resolve(result);
+      },
+      timer,
+      fresh: req.fresh,
+    };
+    req.signal?.addEventListener("abort", cancel, { once: true });
     pending.set(id, request);
 
     rt().addApproval({
@@ -116,11 +152,15 @@ export async function remoteApprove(req: ApprovalRequest & { channel: ChannelRef
     rt().log(ref.key, "approval", `Asked: ${req.title}`);
     void sendText(ref, text, buttons).then(
       (messageId) => {
+        rt().setError(ref.key, "");
         request.messageId = messageId;
         if (request.decision) quiet(updateText(ref, messageId, `${LABELS[request.decision]}: ${req.title}`));
       },
       (error) => {
-        rt().log(ref.key, "system", `Couldn't deliver an approval prompt: ${errorMessage(error)}`);
+        if (request.decision) return;
+        const problem = `Could not deliver the approval request. Check the bot’s channel permissions. ${errorMessage(error)}`;
+        rt().setError(ref.key, problem);
+        rt().log(ref.key, "system", problem);
         settle(id, "no");
       },
     );

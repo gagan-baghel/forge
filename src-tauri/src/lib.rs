@@ -5,6 +5,7 @@ mod desktop;
 mod e2e;
 mod net;
 mod pty;
+mod record;
 mod shell;
 
 use bridge::BridgeState;
@@ -60,6 +61,12 @@ pub fn run() {
             claude_code::codex::codex_cli_run,
             bridge::bridge_respond,
             net::http_fetch,
+            net::approval_token,
+            record::record_put,
+            record::record_get,
+            record::record_clear,
+            record::record_clear_all,
+            record::record_trim,
             channels::telegram::telegram_start,
             channels::telegram::telegram_send,
             channels::telegram::telegram_edit,

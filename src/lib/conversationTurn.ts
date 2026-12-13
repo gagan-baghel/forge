@@ -13,9 +13,11 @@ import type { Agent, ChatMessage, Run } from "@/types/domain";
 import { useConversations } from "@/stores/conversations";
 import { runAgentTurn, type AgentTurnResult, type ToolEvent } from "./agentRun";
 import { errorMessage, isAbortError } from "./runError";
+import { recordPiece } from "./record";
 import { recordRun } from "./runner";
 import type { ChannelRef } from "./approval";
 import type { ClientTool } from "./tools";
+import type { SteerQueue } from "./steer";
 
 export interface ConversationTurnOpts {
   trigger: Run["trigger"];
@@ -31,6 +33,8 @@ export interface ConversationTurnOpts {
   /** Pack chats: the message's run group (see Run.group); also routes saved memories to the pack. */
   group?: string;
   retryMessageId?: string;
+  /** Live steering: lines typed while the turn runs, delivered at its next model call. */
+  steer?: SteerQueue;
 }
 
 export function failedTurn(messages: ChatMessage[]) {
@@ -48,6 +52,9 @@ export async function runConversationTurn(
 ): Promise<AgentTurnResult> {
   const convs = useConversations.getState();
 
+  const existing = convs.get(conversationId);
+  if (!existing) throw new Error("This chat no longer exists.");
+  if (existing.messages.some((m) => m.pending)) throw new Error("A reply is already running in this chat.");
   const assistantId = opts.retryMessageId ?? nanoid(8);
   const assistant: ChatMessage = {
     id: assistantId,
@@ -93,6 +100,16 @@ export async function runConversationTurn(
   };
 
   try {
+    const request = history[history.length - 1];
+    if (request && !request.recordId) {
+      const recordId = await recordPiece(
+        conversationId,
+        `${conversationId}/message/${request.id}`,
+        "user",
+        request.content,
+      );
+      if (recordId) convs.updateMessage(conversationId, request.id, { recordId });
+    }
     const result = await recordRun(
       agent,
       opts.trigger,
@@ -102,6 +119,8 @@ export async function runConversationTurn(
           onTool,
           signal: opts.signal,
           resumeSessionId,
+          conversationId,
+          steer: opts.steer,
           channel: opts.channel,
           headless: opts.headless,
           pairedRequest: opts.trigger === "channel",
@@ -116,9 +135,16 @@ export async function runConversationTurn(
       if (conv?.gapId) useConversations.getState().setAgentSession(conversationId, agent.id, result.sessionId);
       else useConversations.getState().setSessionId(conversationId, result.sessionId);
     }
-    // The CLI runtime's final text replaces an empty streamed buffer.
-    if (!current()?.content && result.text) patch({ content: result.text });
+    const content = result.incomplete ? result.text : current()?.content || result.text;
+    const recordId = await recordPiece(
+      conversationId,
+      `${conversationId}/message/${assistantId}`,
+      "assistant",
+      content,
+    );
     patch({
+      content,
+      recordId,
       pending: false,
       usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd },
     });

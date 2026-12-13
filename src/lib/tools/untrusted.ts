@@ -8,6 +8,9 @@
 export const UNTRUSTED_OUTPUT = new Set([
   "http_request",
   "read_file",
+  "list_files",
+  "search_files",
+  "read_record",
   "run_shell",
   "github_api",
   "notion_search",

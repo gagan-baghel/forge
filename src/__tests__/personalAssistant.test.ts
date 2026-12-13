@@ -64,15 +64,20 @@ describe("Personal Assistant", () => {
 
   it("validates schedules, asks approval, then saves one routine across retries", async () => {
     await runAgentTurn(agent, [{ id: "u", role: "user", content: "Set a routine", createdAt: 0 }], { onText: vi.fn() });
-    const [{ bridge }] = streamClaudeCode.mock.lastCall!;
-    const schedule = (input: Record<string, unknown>) => bridge.executors.schedule_routine(input, bridge.ctx);
+    const schedule = (input: Record<string, unknown>) => {
+      const [{ bridge }] = streamClaudeCode.mock.lastCall!;
+      return bridge.executors.schedule_routine(input, bridge.ctx);
+    };
     const approval = vi.fn().mockResolvedValueOnce("denied").mockResolvedValue("ok");
     setApprover(approval);
 
     await expect(schedule({ ...routine, time: "24:00" })).resolves.toMatch(/^Error/);
     expect(approval).not.toHaveBeenCalled();
     await expect(schedule(routine)).resolves.toContain("denied");
+    await expect(schedule(routine)).resolves.toContain("denied");
+    expect(approval).toHaveBeenCalledTimes(1);
     expect(useRoutines.getState().routines).toHaveLength(0);
+    await runAgentTurn(agent, [{ id: "u2", role: "user", content: "Ask me again", createdAt: 1 }], { onText: vi.fn() });
     await expect(schedule(routine)).resolves.toContain("Saved in Schedules");
     await expect(schedule(routine)).resolves.toContain("already exists");
     expect(approval).toHaveBeenCalledTimes(2);

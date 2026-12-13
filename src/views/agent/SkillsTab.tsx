@@ -12,7 +12,7 @@ import { ICON_BTN, ListCard, ROW } from "./ListCard";
 const SKILL_KINDS: { kind: Skill["kind"]; label: string; description: string }[] = [
   { kind: "web_search", label: "Web", description: "Search the web and read whole pages" },
   { kind: "code", label: "Code", description: "Run JavaScript and Python — data, charts, files" },
-  { kind: "files", label: "Files", description: "Browse folders and read files — asks you first" },
+  { kind: "files", label: "Files", description: "Search folders and read files with approval" },
   { kind: "http", label: "HTTP", description: "Call external APIs" },
   { kind: "memory", label: "Memory", description: "Remember across conversations" },
   { kind: "schedules", label: "Schedules", description: "Set up recurring Forge routines with your approval" },

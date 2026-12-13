@@ -64,11 +64,12 @@ export async function recordRun(
       tokensOut: result.outputTokens,
     });
     runs.finishRun(runId, {
-      status: "success",
+      status: result.incomplete ? "error" : "success",
+      ...(result.incomplete ? { errorKind: "other" as const } : {}),
       tokensIn: result.inputTokens,
       tokensOut: result.outputTokens,
       costUsd: result.costUsd,
-      summary: (opts.summary ?? ((r) => r.text.slice(0, 80)))(result),
+      summary: result.incomplete ?? (opts.summary ?? ((r) => r.text.slice(0, 80)))(result),
       ...(trigger === "schedule" && result.text.trim()
         ? { routineOutput: result.text.length > 8000 ? result.text.slice(0, 8000) + "…" : result.text }
         : {}),

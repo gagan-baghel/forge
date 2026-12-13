@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { deferredStorage } from "@/lib/persistStorage";
+import { clearRecord } from "@/lib/record";
 import { nanoid } from "nanoid";
 import type { ChatMessage, Conversation, ConversationOrigin } from "@/types/domain";
 
@@ -126,7 +127,12 @@ export const useConversations = create<ConversationStore>()(
           conversations: s.conversations.map((c) => (c.id === convId ? { ...c, title } : c)),
         })),
 
-      remove: (convId) => set((s) => ({ conversations: s.conversations.filter((c) => c.id !== convId) })),
+      // The record exists for this conversation alone; deleting the chat frees
+      // its pieces too (best effort — a leftover record is disk, not a bug).
+      remove: (convId) => {
+        set((s) => ({ conversations: s.conversations.filter((c) => c.id !== convId) }));
+        void clearRecord(convId);
+      },
     }),
     {
       name: "forge.conversations",

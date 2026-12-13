@@ -88,7 +88,8 @@ export function describeCliTool(toolName: string, input: unknown): { title: stri
 
 export async function handleBridgeCall(call: BridgeCall): Promise<{ content: McpContent[]; isError: boolean }> {
   const run = runs.get(call.run_id);
-  if (!run) return { content: [{ type: "text", text: "This run has finished." }], isError: true };
+  if (!run || run.ctx.signal?.aborted)
+    return { content: [{ type: "text", text: "This run has finished." }], isError: true };
 
   if (call.name === PERMISSION_TOOL) {
     const toolName = String(call.args?.tool_name ?? "");
@@ -99,6 +100,7 @@ export async function handleBridgeCall(call: BridgeCall): Promise<{ content: Mcp
     const result = await approve({
       title,
       body,
+      signal: run.ctx.signal,
       turn: run.ctx.turn,
       channel: run.ctx.channel,
       agentId: run.ctx.agent.id,
