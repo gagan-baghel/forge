@@ -128,7 +128,7 @@ fn read_capped(mut pipe: Option<impl Read>, tail: bool) -> Vec<u8> {
 ///
 /// `approval` is a token from `approval_token()`, spent by this call. The
 /// frontend still asks the human first; this is the native half of that gate,
-/// so a page that skips the dialog reaches nothing.
+/// preventing an approval for one command from authorizing a different one.
 #[tauri::command]
 pub async fn shell_exec(
     command: String,
@@ -136,7 +136,13 @@ pub async fn shell_exec(
     id: Option<String>,
     approval: Option<String>,
 ) -> Result<ShellOutput, String> {
-    if !crate::net::execution_allowed(approval.as_deref()) {
+    if !crate::net::execution_allowed(
+        approval.as_deref(),
+        crate::net::Action::Shell {
+            command: command.clone(),
+            cwd: cwd.clone(),
+        },
+    ) {
         return Err("This command was not approved on this machine.".into());
     }
     tauri::async_runtime::spawn_blocking(move || exec_tracked(command, cwd, id))

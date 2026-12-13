@@ -62,57 +62,85 @@ function withDeadline(ms: number, signal?: AbortSignal) {
   };
 }
 
-/**
- * `reader.read()` bounded by an idle timeout. Cancels the reader on stall so
- * the socket closes instead of leaking.
- */
-async function readOrStall<T>(
-  reader: ReadableStreamDefaultReader<T>,
-  ms = IDLE_MS,
-): Promise<ReadableStreamReadResult<T>> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stalled = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      void reader.cancel().catch(() => {});
-      reject(new TimeoutError(`Claude stopped sending data for ${Math.round(ms / 1000)}s.`));
-    }, ms);
-  });
+/** Keep cancellation connected until the body is consumed, including idle reads. */
+async function* chunks(body: ReadableStream<Uint8Array>, signal?: AbortSignal) {
+  const reader = body.getReader();
+  const cancel = () => void reader.cancel?.().catch(() => {});
+  signal?.addEventListener("abort", cancel, { once: true });
+  let complete = false;
   try {
-    return await Promise.race([reader.read(), stalled]);
+    while (true) {
+      signal?.throwIfAborted();
+      let stalled = false;
+      const timer = setTimeout(() => {
+        stalled = true;
+        cancel();
+      }, IDLE_MS);
+      let part;
+      try {
+        part = await reader.read();
+      } finally {
+        clearTimeout(timer);
+      }
+      signal?.throwIfAborted();
+      if (stalled) throw new TimeoutError("Claude stopped sending data for 120s.");
+      if (part.done) {
+        complete = true;
+        return;
+      }
+      yield part.value;
+    }
   } finally {
-    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+    if (!complete && !signal?.aborted) cancel();
+    reader.releaseLock?.();
   }
 }
 
-/**
- * Iterate the decoded JSON payloads of an SSE response. Carries the
- * idle-stall guard, so every consumer inherits it.
- */
-export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<SseEvent> {
-  const reader = body.getReader();
+async function errorDetail(response: Response, signal?: AbortSignal) {
+  if (!response.body) return response.statusText;
+  let text = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of chunks(response.body, signal)) {
+    text += decoder.decode(chunk, { stream: true });
+    if (text.length >= 4096) break;
+  }
+  return text.slice(0, 4096);
+}
+
+export async function* sseEvents(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<SseEvent> {
   const decoder = new TextDecoder();
   let buffer = "";
-
-  while (true) {
-    const { done, value } = await readOrStall(reader);
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const frames = buffer.split("\n\n");
-    // The tail is whatever arrived mid-frame; hold it for the next chunk.
+  let reason = false;
+  for await (const chunk of chunks(body, signal)) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const frames = buffer.split(/\r?\n\r?\n/);
     buffer = frames.pop() ?? "";
-
+    if (buffer.length > 8_000_000) throw new Error("Claude stream frame too large.");
     for (const frame of frames) {
-      const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
-      if (!dataLine) continue;
-      const payload = dataLine.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
+      signal?.throwIfAborted();
+      const data = frame
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (!data || data === "[DONE]") continue;
+      let event: SseEvent;
       try {
-        yield JSON.parse(payload) as SseEvent;
+        event = JSON.parse(data);
       } catch {
-        // Keep-alive or truncated frame — skip it rather than kill the stream.
+        throw new Error("Claude stream was not valid JSON.");
       }
+      if (event.type === "error") throw new Error(event.error?.message || "Claude reported a stream error.");
+      if (event.type === "message_delta" && event.delta?.stop_reason) reason = true;
+      if (event.type === "message_stop") {
+        if (!reason) break;
+        return;
+      }
+      yield event;
     }
   }
+  if (!reason || buffer.trim()) throw new Error("Network interrupted before Claude finished the reply.");
 }
 
 function isAbort(e: unknown): boolean {
@@ -151,6 +179,7 @@ export async function postStream(body: unknown, apiKey: string, signal?: AbortSi
   let lastError = "";
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    signal?.throwIfAborted();
     const last = attempt === MAX_ATTEMPTS - 1;
     let res: Response;
     const deadline = withDeadline(CONNECT_MS, signal);
@@ -188,13 +217,16 @@ export async function postStream(body: unknown, apiKey: string, signal?: AbortSi
 
     if (res.ok && res.body) return res;
 
-    const detail = await res.text().catch(() => "");
+    const detail = await errorDetail(res, signal);
     lastError = `Claude API error ${res.status}: ${detail || res.statusText}`;
     if (!RETRYABLE.has(res.status) || last) throw new Error(lastError);
 
     log.warn("retryable API status", { attempt, status: res.status });
     const retryAfter = Number(res.headers?.get?.("retry-after"));
-    await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : backoffMs(attempt), signal);
+    await sleep(
+      Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, CONNECT_MS) : backoffMs(attempt),
+      signal,
+    );
   }
 
   throw new Error(lastError);

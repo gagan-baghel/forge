@@ -211,9 +211,17 @@ In the desktop app, open **Settings → Connection → Codex CLI (ChatGPT)**.
 Forge uses the Codex CLI already installed on your machine. If you need to sign
 in, run `codex login` and choose ChatGPT. Replies count toward your Codex
 allowance. Forge does not fall back to an API key for this connection. Codex
-supports chat, opt-in team handoffs, memory, and recurring Forge routines for
-assistants with those abilities. Claude-specific tools and pack MCP servers are
-available through the Claude connections.
+uses the assistant’s enabled Forge tools. Enable **Files** for recursive filename
+search, listing and reading, **Computer** for commands and desktop control, and
+**Web search** for live searches. Computer includes file tools when the assistant
+has no separate Files setting. A disabled Files setting stays off. Codex runs in
+a temporary directory and uses Forge for local actions. A single search can scan
+up to 300 folders and return up to 50 matches. Hidden entries, symlinks and
+common build folders are skipped. In the same chat, repeated searches can check
+a previously successful folder first. Forge remembers up to 64 folder hints in
+memory until it quits and checks the filesystem again each time. An identical
+refused prompt stays blocked for the rest of the turn. A one-time approval
+never carries over to the next action. Pack MCP servers still require Claude Code.
 
 In **Explore**, choose **Personal Assistant** to start chatting with Clover.
 Memory notes wait for review under **Customize → Knowledge**. Ask Clover for a
@@ -288,14 +296,19 @@ and tell me what failed", "open Figma and screenshot the dashboard".
   commands, edit files, look at the screen, click and type — and **every
   action is sent to your phone first** with *Approve*, *Allow 15 min* and
   *Deny* buttons. Discord gives you a command with the request ID, such as
-  `approve abc123xy`. Approval commands work without a mention. *Allow 15 min* opens a trust
-  window for that chat: actions run without asking but are still announced, and
+  `approve abc123xy` or `deny abc123xy`. Use `/pending` to recover the ID. These
+  commands work without a mention. Only the paired account that started the task
+  can answer in Discord. The request expires after ten minutes. `trust abc123xy`
+  opens a 15-minute window for that account in that chat when offered.
+  Actions run without asking but are still announced, and
   anything proposed after the agent read outside content (a web page, a file,
   command output) asks again regardless. `/lock` ends the window early.
 - **Reply preferences.** Open the Discord connection in Phone access and
   change **Reply without a mention** whenever you like. Turn on **Send Mac
-  approvals to this chat** to mirror desktop requests to the paired chat.
-- **Commands.** `/status`, `/stop`, `/new`, `/screenshot`, `/lock`, `/unpair`.
+  approvals to this chat** to receive requests for desktop tasks too. Before
+  leaving, use **Test approval delivery** and answer from Discord. Keep Forge
+  running and use a private channel because the request contains action details.
+- **Commands.** `/pending`, `/status`, `/stop`, `/new`, `/screenshot`, `/lock`, `/unpair`.
 - **Files both ways.** Send a file or photo to the bot and it lands in
   `~/Downloads/Forge`; ask for one and the agent sends it back.
 - **Same conversation everywhere.** A phone thread is a normal conversation in
@@ -324,6 +337,7 @@ device: they are stripped from exported `.gap` files, share codes and backups
 
 ```bash
 pnpm typecheck   # tsc --noEmit
+pnpm harness     # isolated turn and Discord scenarios, no account required
 pnpm test        # vitest
 cd src-tauri && cargo test                        # Rust unit tests
 cd src-tauri && cargo test -- --ignored --nocapture  # live Claude Code smoke tests (uses your subscription)

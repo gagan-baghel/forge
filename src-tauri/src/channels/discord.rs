@@ -173,7 +173,11 @@ pub async fn discord_send_bot(token: String, channel_id: String, text: String) -
                 .map_err(|e| redact(e, &token))?;
             let json: serde_json::Value =
                 serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or_default();
-            last = json["id"].as_str().unwrap_or("").to_string();
+            last = json["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("Discord did not confirm delivery.")?
+                .to_string();
         }
         Ok(last)
     })

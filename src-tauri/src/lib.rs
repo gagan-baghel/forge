@@ -65,6 +65,7 @@ pub fn run() {
             record::record_put,
             record::record_get,
             record::record_clear,
+            record::record_clear_all,
             record::record_trim,
             channels::telegram::telegram_start,
             channels::telegram::telegram_send,

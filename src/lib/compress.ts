@@ -2,9 +2,7 @@
  * Deterministic context compression.
  *
  * History is resent in full on every turn, so a long chat bills quadratically.
- * `windowHistory` (agentRun.ts) drops the oldest turns outright; that is honest
- * but lossy — once dropped, the model can never learn what happened. This module
- * keeps the *shape* of the dropped prefix instead:
+ * Keep a short work log when the whole transcript no longer fits.
  *
  *   1. Under budget: pass through untouched (no rewriting, keeps the prompt cache).
  *   2. Over budget: cut to HALF the budget, so the next few turns do not re-trim
@@ -18,12 +16,9 @@
  *
  * Standing instructions (system messages) are never touched. No model is called.
  */
+import { CHARS_PER_TOKEN, HISTORY_TOKEN_BUDGET } from "./aiConfig";
 import { recordHref } from "./recordLink";
 
-export const CHARS_PER_TOKEN = 4;
-
-/** Below this a request fits comfortably; above it we compress. */
-export const DEFAULT_BUDGET_TOKENS = 40_000;
 /** Newest turns that are never summarised away. */
 export const KEEP_RECENT = 3;
 /** A tool result longer than this is replaced by a stub once it is out of the recent window. */
@@ -101,7 +96,11 @@ function logLine(p: Piece): string {
     return `- ran ${p.tool ?? "tool"}: ${detail}${sizeNote}${link}`;
   }
   const who = p.role === "user" ? "User" : "You";
-  return `${who}: ${condense(p.text)}`;
+  const link =
+    p.recordId && p.conversation && p.text.length > LOG_LINE_CHARS
+      ? " [open](" + recordHref(p.conversation, p.recordId) + ")"
+      : "";
+  return `${who}: ${condense(p.text)}${link}`;
 }
 
 /**
@@ -110,7 +109,7 @@ function logLine(p: Piece): string {
  * Pure: same input always gives the same output, and every record id in a stub
  * is one the caller supplied. Never returns fewer than the newest turn.
  */
-export function compressHistory(history: Piece[], budgetTokens = DEFAULT_BUDGET_TOKENS): CompressResult {
+export function compressHistory(history: Piece[], budgetTokens = HISTORY_TOKEN_BUDGET): CompressResult {
   const budget = Math.max(budgetTokens, 1) * CHARS_PER_TOKEN;
   const stubs: CompressResult["stubs"] = [];
   let elided = 0;
@@ -165,8 +164,10 @@ export function compressHistory(history: Piece[], budgetTokens = DEFAULT_BUDGET_
   // Step 2: turn everything older into work-log lines. The boundary is where
   // the kept window starts, so nothing is both logged and kept, and a stubbed
   // recent piece is never re-logged from its original (unstubbed) text.
-  // Pierces still present in `recent` but dropped below are logged after, so a
-  // result that lost its place in the window still has a link.
+  // Fold any orphaned assistant prefix into the log as well.
+  while (firstKept < recent.length && recent[firstKept].role !== "user") {
+    recentChars -= size(recent[firstKept++]);
+  }
   const older = body.slice(0, start + firstKept);
   const logs: Piece[] = [];
   const logInto = (p: Piece) => {
@@ -185,9 +186,9 @@ export function compressHistory(history: Piece[], budgetTokens = DEFAULT_BUDGET_
   // Ids of elided entries survive as a manifest: the line goes, the handle stays
   // so the model can still fetch the full text back with the record tool.
   const elidedIds: string[] = [];
-  while (logs.length > 1 && logChars > roomForLog) {
-    logChars -= size(logs[0]);
-    const gone = logs.shift();
+  while (logs.length - elided > 1 && logChars > roomForLog) {
+    const gone = logs[elided];
+    logChars -= size(gone);
     if (gone?.recordId) elidedIds.push(gone.recordId);
     elided++;
   }
@@ -216,25 +217,12 @@ export function compressHistory(history: Piece[], budgetTokens = DEFAULT_BUDGET_
         : "";
     pieces.push({
       role: "user",
-      text: `${header}\n${logs.map((l) => l.text).join("\n")}${manifest}`,
+      text: `${header}\n${logs
+        .slice(elided)
+        .map((l) => l.text)
+        .join("\n")}${manifest}`,
     });
   }
-  // The API rejects a window that does not open on a user turn, and a
-  // tool_result with no tool_use before it is a 400. Stubs are user-role text,
-  // so they lead the window rather than being discarded with a bare tool result.
-  const kept = recent.slice(firstKept);
-  const trimmedRecent: Piece[] = [];
-  let sawUser = false;
-  for (const p of kept) {
-    if (!sawUser && (p.role === "assistant" || p.role === "tool")) {
-      // It cannot open the window, but its content still exists: keep a link.
-      logInto(p);
-      continue;
-    }
-    sawUser = true;
-    trimmedRecent.push(p);
-  }
-  pieces.push(...trimmedRecent);
-
+  pieces.push(...recent.slice(firstKept));
   return { pieces, untouched: false, stubs, elided, chars: total(pieces) };
 }

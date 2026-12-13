@@ -6,7 +6,7 @@ import type { ConfirmOptions } from "@/components/Confirm";
  * Two approvers can answer:
  *  - the in-app dialog (`DialogProvider` registers it on mount), for turns
  *    started at the keyboard;
- *  - the owner's phone (`lib/remote.ts` registers it), for turns that arrived
+ *  - the paired phone (`channelRuntime` registers it), for turns that arrived
  *    over a remote-control channel — the prompt goes to the chat with
  *    Approve / Allow 15 min / Deny buttons.
  *
@@ -59,12 +59,7 @@ export interface ApprovalRequest {
   /** For non-computer actions that may be approved in their paired origin chat. */
   allowPairedChat?: boolean;
   confirmLabel?: string;
-  /**
-   * Handed the native token the approval dialog vouches for, if this build has
-   * one. The executor passes it back on execute; the Rust side spends it or
-   * refuses, so the dialog is the only way a mutating call gets through.
-   */
-  onIssued?: (token: string) => void;
+  signal?: AbortSignal;
 }
 
 type DialogApprover = (opts: ConfirmOptions) => Promise<ApprovalResult>;
@@ -74,8 +69,6 @@ type RemoteApprover = (req: ApprovalRequest & { channel: ChannelRef }) => Promis
  * How long a desktop approval waits before auto-denying. Long enough to walk
  * back to the Mac, short enough that a prompt fired by an unattended run
  * doesn't wedge it forever.
- *
- * ponytail: fixed window, make it a setting if people want a different one.
  */
 export const APPROVAL_TIMEOUT_MS = 120_000;
 
@@ -106,48 +99,80 @@ export function setApprovalRecipient(fn: ((agentId: string) => ChannelRef | unde
   approvalRecipient = fn;
 }
 
-/** Ask a human to approve one action. */
+// Per-turn only. A repeated request can inherit a refusal, never permission.
+const refusals = new WeakMap<TurnState, Map<string, "denied" | "timeout">>();
+
 export async function approve(req: ApprovalRequest): Promise<ApprovalResult> {
-  const channel = req.channel
-    ? req.channel.remote || (req.allowPairedChat && req.channel.senderId)
-      ? req.channel
-      : undefined
-    : req.agentId
-      ? approvalRecipient?.(req.agentId)
-      : undefined;
-  if (channel) return remoteApprover ? remoteApprover({ ...req, channel, fresh: req.fresh || !req.channel }) : "denied";
+  if (!req.turn) return requestDecision(req);
+  const key = JSON.stringify([req.title, req.body]);
+  const decisions = refusals.get(req.turn) ?? new Map<string, "denied" | "timeout">();
+  const previous = decisions.get(key);
+  if (previous) return previous;
+  refusals.set(req.turn, decisions);
+  // A concurrent duplicate must not execute twice on one decision.
+  decisions.set(key, "denied");
+  const result = await requestDecision(req);
+  if (result === "ok") decisions.delete(key);
+  else decisions.set(key, result);
+  return result;
+}
+
+/** An inbound request stays with its paired sender. Chat-only connections
+ * cannot authorize machine access unless explicitly chosen for approvals. */
+async function requestDecision(req: ApprovalRequest): Promise<ApprovalResult> {
+  const { signal, channel } = req;
+  if (signal?.aborted) return "denied";
+  const selected = req.agentId ? approvalRecipient?.(req.agentId) : undefined;
+  const sameRecipient =
+    channel &&
+    selected &&
+    selected.key === channel.key &&
+    selected.chatId === channel.chatId &&
+    selected.senderId === channel.senderId;
+  const remote = channel ?? selected;
+  if (remote && (remote.remote || !channel || (remote.senderId && (req.allowPairedChat || sameRecipient)))) {
+    if (!remoteApprover) return "denied";
+    const result = await remoteApprover({ ...req, channel: remote, fresh: req.fresh || !channel || !remote.remote });
+    return signal?.aborted ? "denied" : result;
+  }
+  if (channel?.senderId) {
+    // No silent fallback to a desktop dialog when a phone is waiting.
+    const { sendText } = await import("./channelRuntime/send");
+    await sendText(
+      channel,
+      "Action blocked. Turn on Remote control for this bot in Forge → Remote to approve computer actions in this chat.",
+    );
+    return "denied";
+  }
   const ask = dialogApprover;
   if (!ask) return "denied";
-  if (req.onIssued)
-    await issueApproval((token) => {
-      if (token) req.onIssued?.(token);
-    });
-  const warning = req.turn?.untrusted ? `\n\n${UNTRUSTED_WARNING}` : "";
-  const answer = dialogQueue.then(() =>
-    ask({
+  const answer = dialogQueue.then(() => {
+    if (signal?.aborted || ask !== dialogApprover) return "denied" as const;
+    return ask({
       title: req.title,
-      body: req.body + warning,
+      body: req.body + (req.turn?.untrusted ? "\n\n" + UNTRUSTED_WARNING : ""),
       confirmLabel: req.confirmLabel ?? "Run",
       cancelLabel: "Deny",
       danger: true,
       timeoutMs: APPROVAL_TIMEOUT_MS,
-    }),
-  );
+      signal,
+    });
+  });
   dialogQueue = answer.catch(() => undefined);
-  return answer;
+  const result = await answer;
+  return signal?.aborted ? "denied" : result;
 }
 
-/**
- * Mint the native token a dialog approval will be spent against. Desktop only;
- * on the web build nothing vouches for the action, so the callback gets null.
- */
-async function issueApproval(deliver: (token: string | null) => void): Promise<void> {
-  try {
-    const { isDesktop, invoke } = await import("./platform");
-    if (!isDesktop()) return deliver(null);
-    const token = await invoke<string>("approval_token");
-    deliver(typeof token === "string" && token ? token : null);
-  } catch {
-    deliver(null);
-  }
+/** Called only after approval, immediately before the native action. */
+export async function nativeApproval(
+  action:
+    { kind: "shell"; command: string; cwd?: string } | { kind: "http"; method: string; url: string; body?: string },
+  signal?: AbortSignal,
+) {
+  const { invoke } = await import("./platform");
+  signal?.throwIfAborted();
+  const token = await invoke<string>("approval_token", { action });
+  signal?.throwIfAborted();
+  if (typeof token !== "string" || !token) throw new Error("Forge could not confirm the approval.");
+  return token;
 }

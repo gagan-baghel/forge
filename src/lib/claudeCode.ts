@@ -107,6 +107,7 @@ type CcEvent =
 
 export interface ClaudeCodeRequest {
   provider?: "codex";
+  webSearch?: boolean;
   model: string;
   system: string;
   /** The latest user message (CLI keeps prior context via the session). */
@@ -157,7 +158,9 @@ export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCal
     let settled = false;
     let unlisten: (() => void) | null = null;
 
+    const lifetime = new AbortController();
     const cleanup = () => {
+      lifetime.abort();
       unlisten?.();
       unregisterBridgeRun(runId);
       cb.signal?.removeEventListener("abort", onAbort);
@@ -174,7 +177,11 @@ export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCal
     };
 
     if (req.bridge) {
-      registerBridgeRun(runId, { executors: req.bridge.executors, ctx: req.bridge.ctx, onTool: req.bridge.onTool });
+      registerBridgeRun(runId, {
+        executors: req.bridge.executors,
+        ctx: { ...req.bridge.ctx, signal: lifetime.signal },
+        onTool: req.bridge.onTool,
+      });
     }
 
     initBridge()
@@ -222,7 +229,13 @@ export async function streamClaudeCode(req: ClaudeCodeRequest, cb: ClaudeCodeCal
           req.bridge?.defs.map((d) => ({ name: d.name, description: d.description, inputSchema: d.input_schema })) ??
           null;
         if (req.provider === "codex") {
-          return invoke("codex_cli_run", { runId, system: req.system, prompt: req.prompt, bridgeTools });
+          return invoke("codex_cli_run", {
+            runId,
+            system: req.system,
+            prompt: req.prompt,
+            bridgeTools,
+            ...(req.webSearch ? { webSearch: true } : {}),
+          });
         }
         // The in-app sign-in token (when present) authenticates every run,
         // independent of the CLI's own keychain session.

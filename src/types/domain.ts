@@ -282,6 +282,7 @@ export interface MarketplaceListing {
 export type Role = "user" | "assistant" | "system";
 
 export interface ToolCall {
+  recordId?: string;
   id: ID;
   name: string;
   input?: unknown;
@@ -290,6 +291,7 @@ export interface ToolCall {
 }
 
 export interface ChatMessage {
+  recordId?: string;
   id: ID;
   role: Role;
   content: string;

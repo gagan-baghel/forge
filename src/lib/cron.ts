@@ -23,14 +23,15 @@ function parseField(field: string, min: number, max: number): Set<number> | null
     if (extra !== undefined) return null;
     const step = stepStr === undefined ? 1 : num(stepStr);
     // A zero or negative step used to loop forever and freeze the app.
-    if (!(step >= 1)) return null;
+    if (!Number.isSafeInteger(step) || step < 1) return null;
 
     let lo: number;
     let hi: number;
     if (range === "*") {
       [lo, hi] = [min, max];
     } else if (range.includes("-")) {
-      const [a, b] = range.split("-");
+      const [a, b, more] = range.split("-");
+      if (more !== undefined) return null;
       [lo, hi] = [num(a), num(b)];
     } else {
       lo = num(range);

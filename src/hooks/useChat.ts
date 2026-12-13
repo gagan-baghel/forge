@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { Agent, Gap } from "@/types/domain";
 import { runConversationTurn } from "@/lib/conversationTurn";
 import { runPackTurn } from "@/lib/pack";
-import { createSteerQueue, type SteerQueue } from "@/lib/steer";
+import { MAX_STEER_CHARS, createSteerQueue, type SteerQueue } from "@/lib/steer";
 
 /** Who the chat is with: one agent, or a whole pack. */
 export type ChatTarget = { agent: Agent; gap?: undefined } | { gap: Gap; agent?: undefined };
@@ -27,7 +27,7 @@ export function classifyMidRun(text: string): { steer: string | null; note: stri
  * stop) around the shared turn engine in `lib/conversationTurn.ts`.
  */
 export function useChat(target: ChatTarget, conversationId: string) {
-  const [streaming, setStreaming] = useState(false);
+  const [active, setActive] = useState<string>();
   const abortRef = useRef<AbortController | null>(null);
   const steerRef = useRef<SteerQueue | null>(null);
   const { agent, gap } = target;
@@ -38,19 +38,26 @@ export function useChat(target: ChatTarget, conversationId: string) {
       const trimmed = text.trim();
       if (!trimmed || abortRef.current) return;
 
-      setStreaming(true);
+      setActive(into);
       const controller = new AbortController();
       abortRef.current = controller;
       const steer = createSteerQueue();
       steerRef.current = steer;
       const opts = { trigger: "chat" as const, signal: controller.signal, retryMessageId, steer };
       try {
-        if (gap) await runPackTurn(gap, into, trimmed, { ...opts, collaborate });
-        else await runConversationTurn(agent, into, trimmed, opts);
+        let next = trimmed;
+        while (next && !controller.signal.aborted) {
+          if (gap) await runPackTurn(gap, into, next, { ...opts, collaborate });
+          else await runConversationTurn(agent, into, next, opts);
+          // Missed the final model call (including CLI runs). Start a new turn in the same chat.
+          next = steer.drain().join("\n");
+          opts.retryMessageId = undefined;
+          collaborate = false;
+        }
       } catch {
         // The turn engine recorded the failure on the message and the run.
       } finally {
-        setStreaming(false);
+        setActive(undefined);
         abortRef.current = null;
         steerRef.current = null;
       }
@@ -71,10 +78,15 @@ export function useChat(target: ChatTarget, conversationId: string) {
     const { steer: line, note } = classifyMidRun(text);
     // `/btw` asks a question; it is not a correction, so it never interrupts.
     if (note !== null) return "idle";
-    if (!q || !line) return "idle";
-    q.push(line);
+    if (!q || !line || line.length > MAX_STEER_CHARS || !q.push(line)) return "idle";
     return "steered";
   }, []);
 
-  return { send, stop, steer, streaming };
+  return {
+    send,
+    stop,
+    steer,
+    streaming: active === conversationId,
+    runningElsewhere: active !== undefined && active !== conversationId,
+  };
 }

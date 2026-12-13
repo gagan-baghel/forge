@@ -13,13 +13,14 @@
     "desktop": "tauri dev",
     "desktop:build": "tauri build",
     "typecheck": "tsc --noEmit",
+    "harness": "vitest run --config vitest.harness.ts",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "release": "bash scripts/release.sh",
     "lint": "eslint .",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\"",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm harness && pnpm test",
     "prepare": "husky"
   },
   "dependencies": {

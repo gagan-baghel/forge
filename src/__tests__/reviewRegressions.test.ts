@@ -10,12 +10,6 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 const { compressHistory } = await import("@/lib/compress");
-const { readFileSync } = await import("node:fs");
-const { join } = await import("node:path");
-
-/** Read a lib source file: these wiring options have no runtime branch to drive. */
-const src = (rel: string) => readFileSync(join(process.cwd(), "src/lib", rel), "utf8");
-
 beforeEach(() => {
   invoke.mockReset();
   (window as any).__TAURI_INTERNALS__ = {};
@@ -37,30 +31,37 @@ describe("condense is code-point safe", () => {
   });
 });
 
-describe("record ids are the record's, not the message's", () => {
-  it("stubs link to the id the native side minted", async () => {
-    invoke.mockImplementation(async (cmd: string, args: any) => {
-      if (cmd === "record_put") return `rec-${String(args.key).replace(/\W/g, "")}`;
-      return null;
-    });
-    const { recordPiece } = await import("@/lib/record");
-    const id = await recordPiece("conv-1", "conv-1/0/0", "user", "hello");
-    // The native id shape, distinct from any chat message id.
-    expect(id).toMatch(/^rec-/);
+it("two turns append distinct pieces under one conversation and replay a steer once", async () => {
+  const { useConversations } = await import("@/stores/conversations");
+  const { useSettings } = await import("@/stores/settings");
+  const { useGaps } = await import("@/stores/gaps");
+  const { createSteerQueue } = await import("@/lib/steer");
+  const { runConversationTurn } = await import("@/lib/conversationTurn");
+  const { mockStreamingFetch, textTurn } = await import("@/test/mockClaude");
+  const gap = useGaps.getState().createGap({ name: "P", description: "" });
+  const agent = useGaps.getState().addAgent(gap.id, { name: "A", role: "Helper" });
+  const conversation = useConversations.getState().newConversation(agent.id);
+  useSettings.setState({ runtime: "api", apiKey: "fixture" });
+  const sent = mockStreamingFetch([textTurn("answer one"), textTurn("answer two")]);
+  const steer = createSteerQueue();
+  steer.push("correction");
+  const pieces = new Map<string, string>();
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd !== "record_put") throw new Error("unexpected command");
+    if (!pieces.has(args.key)) pieces.set(args.key, args.text);
+    return "rec-" + pieces.size;
   });
-});
-
-describe("conversation turn passes the record namespace", () => {
-  it("the turn driver supplies the conversation id and the steer queue", () => {
-    const text = src("conversationTurn.ts");
-    expect(text).toContain("conversationId,");
-    expect(text).toContain("steer: opts.steer");
-  });
-
-  it("recordKey prefers conversationId over a message id", () => {
-    const text = src("agentRun.ts");
-    expect(text).toContain("opts.conversationId ?? history[history.length - 1]?.id");
-    // The old bug: keying by the message id alone.
-    expect(text).not.toContain("const recordKey = history[history.length - 1]?.id ??");
-  });
+  await runConversationTurn(agent, conversation, "one", { trigger: "chat", steer });
+  await runConversationTurn(agent, conversation, "two", { trigger: "chat" });
+  expect(sent.mock.calls[0][1].body).toContain("correction");
+  expect([...pieces.values()]).toEqual([
+    "one",
+    expect.stringContaining("correction"),
+    "answer one",
+    "two",
+    "answer two",
+  ]);
+  expect(invoke).toHaveBeenCalledTimes(5);
+  for (const [, args] of invoke.mock.calls) expect(args.conversation).toBe(conversation);
+  vi.unstubAllGlobals();
 });

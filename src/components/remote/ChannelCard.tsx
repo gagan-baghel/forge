@@ -7,7 +7,16 @@ import { BotFace, BotStack } from "@/components/BotFace";
 import { useDialog } from "@/hooks/useDialog";
 import { useGaps } from "@/stores/gaps";
 import { useChannelRuntime, channelKey } from "@/stores/channelRuntime";
-import { hostChannels, isPack, startChannel, stopChannel, syncKeepAwake, type Host } from "@/lib/channelRuntime";
+import {
+  remoteApprove,
+  revokeChannel,
+  hostChannels,
+  isPack,
+  startChannel,
+  stopChannel,
+  syncKeepAwake,
+  type Host,
+} from "@/lib/channelRuntime";
 import { isDesktop } from "@/lib/platform";
 import { PROVIDER, type ChannelKind } from "./provider";
 import { CredentialsForm } from "./CredentialsForm";
@@ -87,6 +96,7 @@ export function ChannelCard({ host, kind, setup = false }: { host: Host; kind: C
       });
       if (!ok) return;
     }
+    if (!on) revokeChannel(key);
     upsertChannel(host.id, { ...channel, remoteControl: on });
     // Remote control is only as good as the agent's machine tools: make sure
     // the Computer skill (shell, files, screen, keyboard) is on. A pack's
@@ -122,6 +132,71 @@ export function ChannelCard({ host, kind, setup = false }: { host: Host; kind: C
   };
 
   const withComputer = pack ? host.agents.filter((a) => a.skills.some((s) => s.kind === "computer" && s.enabled)) : [];
+
+  const [testResult, setTestResult] = useState("");
+  const [testing, setTesting] = useState(false);
+  const testApproval = async () => {
+    const owner = owners[0];
+    if (!channel?.token || !owner) return;
+    setTesting(true);
+    setTestResult("Waiting for a response from " + owner.name + "…");
+    try {
+      const result = await remoteApprove({
+        channel: {
+          key,
+          kind,
+          token: channel.token,
+          chatId: owner.chatId,
+          senderId: owner.id,
+          remote: !!channel.remoteControl,
+        },
+        fresh: true,
+        title: "Confirm this test request?",
+        body: "This checks approval delivery for " + host.name + ". No action will run.",
+      });
+      setTestResult(
+        result === "ok"
+          ? "Test approved."
+          : result === "timeout"
+            ? "Test expired."
+            : "Test declined or delivery failed.",
+      );
+    } finally {
+      setTesting(false);
+    }
+  };
+  const approvalControls = (
+    <>
+      {!restricted && (
+        <Toggle
+          checked={!!channel?.remoteControl}
+          onChange={setRemote}
+          label="Remote control"
+          description={
+            pack
+              ? `Paired phones can have this pack's agents act on this Mac — each action needs your approval on the phone. ${
+                  withComputer.length
+                    ? `Able to: ${withComputer.map((a) => a.name).join(", ")} (they have the Computer skill).`
+                    : "None of its agents has the Computer skill yet — turn it on for the ones that should."
+                }`
+              : "Paired phones can have this agent act on this Mac — each action needs your approval on the phone."
+          }
+        />
+      )}
+      {owners.length > 0 && running && (
+        <div className="space-y-1">
+          <Button variant="outline" disabled={testing} onClick={() => void testApproval()}>
+            Test approval delivery
+          </Button>
+          {testResult && (
+            <p role="status" className="text-xs text-ink-3">
+              {testResult}
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div className="card overflow-hidden">
@@ -212,10 +287,12 @@ export function ChannelCard({ host, kind, setup = false }: { host: Host; kind: C
                 </Button>
               )}
               <Owners host={host} channel={channel!} running={running} bot={bot} />
+              {approvalControls}
             </>
           ) : (
             <>
               <Owners host={host} channel={channel!} running={running} bot={bot} />
+              {approvalControls}
               {kind === "discord" && (
                 <Toggle
                   checked={channel?.config?.trigger !== "mention"}
@@ -256,22 +333,6 @@ export function ChannelCard({ host, kind, setup = false }: { host: Host; kind: C
               />
               <details className="space-y-4 rounded-lg border border-border p-3">
                 <summary className="cursor-pointer text-sm font-medium">Connection settings</summary>
-                {!restricted && (
-                  <Toggle
-                    checked={!!channel?.remoteControl}
-                    onChange={setRemote}
-                    label="Remote control"
-                    description={
-                      pack
-                        ? `Paired phones can have this pack's agents act on this Mac — each action needs your approval on the phone. ${
-                            withComputer.length
-                              ? `Able to: ${withComputer.map((a) => a.name).join(", ")} (they have the Computer skill).`
-                              : "None of its agents has the Computer skill yet — turn it on for the ones that should."
-                          }`
-                        : "Paired phones can have this agent act on this Mac — each action needs your approval on the phone."
-                    }
-                  />
-                )}
                 {kind === "discord" && (
                   <DiscordWebhook
                     host={host}

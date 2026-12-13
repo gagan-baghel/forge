@@ -166,6 +166,6 @@ describe("new tools", () => {
 
   it("gives the files skill a way to browse folders", () => {
     // read_record lets a compressed stub be fetched back.
-    expect(types(mk("claude-opus-5-5", ["files"]))).toEqual(["read_file", "list_files", "read_record"]);
+    expect(types(mk("claude-opus-5-5", ["files"]))).toEqual(["read_file", "list_files", "search_files", "read_record"]);
   });
 });

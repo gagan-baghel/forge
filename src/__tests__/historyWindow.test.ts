@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { windowHistory } from "@/lib/agentRun";
+import { apiHistory } from "@/lib/harness/context";
 import type { ChatMessage } from "@/types/domain";
+
+const windowHistory = (h: ChatMessage[], budget?: number) => apiHistory(h, "self", undefined, budget);
 
 const msg = (role: "user" | "assistant", content: string, i = 0): ChatMessage => ({
   id: `m${i}`,
@@ -11,6 +13,16 @@ const msg = (role: "user" | "assistant", content: string, i = 0): ChatMessage =>
 
 /** Turn N used to re-bill turns 1..N-1; the window bounds that. */
 describe("history windowing", () => {
+  it("retains a tool output link without resending the contents", () => {
+    const reply: ChatMessage = {
+      ...msg("assistant", "Done"),
+      toolCalls: [{ id: "t", status: "done", name: "run_shell", recordId: "rec-1", output: "sensitive data" }],
+    };
+    const history = apiHistory([msg("user", "check"), reply, msg("user", "continue")], "self", "chat");
+    expect(history[1].content).toContain("record://chat/rec-1");
+    expect(history[1].content).not.toContain("sensitive data");
+  });
+
   it("keeps a short conversation whole", () => {
     const h = [msg("user", "hi", 1), msg("assistant", "hello", 2), msg("user", "again", 3)];
     expect(windowHistory(h)).toHaveLength(3);
@@ -23,7 +35,7 @@ describe("history windowing", () => {
     expect(kept.length).toBeGreaterThan(0);
     expect(kept.length).toBeLessThan(h.length);
     // The newest turn always survives.
-    expect(kept[kept.length - 1]).toEqual(h[h.length - 1]);
+    expect(kept[kept.length - 1]).toMatchObject({ role: "assistant", content: h[h.length - 1].content });
   });
 
   it("always opens on a user turn — the API rejects anything else", () => {

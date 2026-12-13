@@ -9,63 +9,59 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// One approval token is good for one command or request, for ten minutes:
-/// long enough for a human to click Approve, short enough that a token left in
-/// memory cannot be replayed a day later.
-const APPROVAL_TTL: Duration = Duration::from_secs(10 * 60);
+/// One use, for exactly the operation the renderer approved. This prevents
+/// accidental replay and mix-ups. The renderer is still a trusted component.
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Action {
+    Shell {
+        command: String,
+        cwd: Option<String>,
+    },
+    Http {
+        method: String,
+        url: String,
+        body: Option<String>,
+    },
+}
+
+const APPROVAL_TTL: Duration = Duration::from_secs(60);
 const MAX_PENDING_APPROVALS: usize = 256;
-
-struct Approvals(Mutex<HashMap<String, Instant>>);
-
+type Approvals = Mutex<HashMap<String, (Instant, Action)>>;
 fn approvals() -> &'static Approvals {
     static APPROVALS: std::sync::OnceLock<Approvals> = std::sync::OnceLock::new();
-    APPROVALS.get_or_init(|| Approvals(Mutex::new(HashMap::new())))
+    APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The frontend's approval dialog, armed with a token it will hand back on
-/// execute. Without this handshake the native command cannot tell an approved
-/// call from one a compromised page made up: the token is minted here, travels
-/// to the dialog only, and is spent by the execution it authorises.
 #[tauri::command]
-pub fn approval_token() -> String {
-    let token = uuid_like();
-    let mut map = approvals().0.lock().unwrap();
-    let now = Instant::now();
-    map.retain(|_, at| now.duration_since(*at) < APPROVAL_TTL);
+pub fn approval_token(action: Action) -> Result<String, String> {
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|_| "Cannot create approval token.")?;
+    use base64::Engine;
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
+    let mut map = approvals().lock().map_err(|_| "Approvals unavailable.")?;
+    map.retain(|_, (at, _)| at.elapsed() < APPROVAL_TTL);
     if map.len() >= MAX_PENDING_APPROVALS {
-        map.clear();
+        return Err("Too many pending approvals.".into());
     }
-    map.insert(token.clone(), now);
+    map.insert(token.clone(), (Instant::now(), action));
+    Ok(token)
+}
+
+pub fn execution_allowed(token: Option<&str>, action: Action) -> bool {
     token
-}
-
-/// True and spent if `token` was minted and is still fresh; false otherwise.
-pub fn execution_allowed(token: Option<&str>) -> bool {
-    let Some(token) = token else {
-        return false;
-    };
-    let mut map = approvals().0.lock().unwrap();
-    let spent = map.remove(token);
-    spent.is_some_and(|at| at.elapsed() < APPROVAL_TTL)
-}
-
-fn uuid_like() -> String {
-    // No uuid crate: a high-resolution clock read plus a process-local counter
-    // is enough for a value that only has to be unguessable to the page itself.
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("{now:016x}{seq:016x}")
+        .and_then(|key| approvals().lock().ok()?.remove(key))
+        .is_some_and(|(at, approved)| at.elapsed() < APPROVAL_TTL && approved == action)
 }
 
 /// Loopback and private ranges. An agent has no business reaching a router's
 /// admin page, a local dev server or cloud metadata through `http_request`.
 fn is_private_host(host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let host = host
+        .trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
         return true;
     }
@@ -75,7 +71,8 @@ fn is_private_host(host: &str) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
-            v4.is_loopback()
+            v4.is_multicast()
+                || v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_unspecified()
@@ -84,7 +81,9 @@ fn is_private_host(host: &str) -> bool {
                 || (a == 100 && (64..128).contains(&b))
         }
         std::net::IpAddr::V6(v6) => {
-            v6.is_loopback()
+            v6.to_ipv4_mapped().is_some_and(|v| is_private_host(&v.to_string()))
+                || v6.is_loopback()
+                || v6.is_multicast()
                 || v6.is_unspecified()
                 || (v6.segments()[0] & 0xfe00) == 0xfc00
                 || (v6.segments()[0] & 0xffc0) == 0xfe80
@@ -94,21 +93,11 @@ fn is_private_host(host: &str) -> bool {
 
 /// The destination policy: a public http(s) URL only.
 fn check_destination(url: &str) -> Result<(), String> {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Err("Only absolute http(s) URLs are allowed.".into());
-    };
-    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
-        return Err(format!("Blocked scheme `{scheme}`: only http and https are allowed."));
+    let parsed = tauri::Url::parse(url).map_err(|_| "Only absolute http(s) URLs are allowed.")?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Only http(s) URLs without embedded credentials are allowed.".into());
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = match host.rfind(':') {
-        Some(i) if !host[i..].contains(']') => &host[..i],
-        _ => host,
-    };
-    if host.is_empty() {
-        return Err("The URL has no host.".into());
-    }
+    let host = parsed.host_str().ok_or("The URL has no host.")?;
     if is_private_host(host) {
         return Err(format!(
             "Blocked: {host} is a local or private address. The agent may only reach public hosts."
@@ -147,11 +136,24 @@ mod tests {
 
     #[test]
     fn an_approval_token_is_spent_once_and_only_once() {
-        let token = super::approval_token();
-        assert!(execution_allowed(Some(&token)));
-        assert!(!execution_allowed(Some(&token)), "replay must fail");
-        assert!(!execution_allowed(None));
-        assert!(!execution_allowed(Some("made-up")));
+        let action = || Action::Shell {
+            command: "example".into(),
+            cwd: None,
+        };
+        let token = approval_token(action()).unwrap();
+        assert!(execution_allowed(Some(&token), action()));
+        assert!(!execution_allowed(Some(&token), action()));
+        assert!(!execution_allowed(None, action()));
+        let token = approval_token(action()).unwrap();
+        assert!(!execution_allowed(
+            Some(&token),
+            Action::Http {
+                method: "POST".into(),
+                url: "https://example.org".into(),
+                body: None
+            }
+        ));
+        assert!(!execution_allowed(Some(&token), action()));
     }
 }
 
@@ -175,13 +177,37 @@ pub async fn http_fetch(
     // state-changing method must carry a token the approval dialog minted.
     check_destination(&url)?;
     let method = method.to_ascii_uppercase();
-    if !matches!(method.as_str(), "GET" | "HEAD") && !execution_allowed(approval.as_deref()) {
+    if !matches!(method.as_str(), "GET" | "HEAD")
+        && !execution_allowed(
+            approval.as_deref(),
+            Action::Http {
+                method: method.clone(),
+                url: url.clone(),
+                body: body.clone(),
+            },
+        )
+    {
         return Err(format!(
             "A {method} request needs approval: it changes something at {url}."
         ));
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let mut builder = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(45));
+        let mut builder = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(45))
+            .resolver(|address: &str| {
+                use std::net::ToSocketAddrs;
+                let public: Vec<_> = address
+                    .to_socket_addrs()?
+                    .filter(|a| !is_private_host(&a.ip().to_string()))
+                    .collect();
+                if public.is_empty() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "Only public hosts are allowed.",
+                    ));
+                }
+                Ok(public)
+            });
         if follow_redirects == Some(false) {
             builder = builder.redirects(0);
         }

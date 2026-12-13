@@ -7,6 +7,8 @@ import { saveTextFile } from "@/lib/saveFile";
 import { errorMessage } from "@/lib/runError";
 import { exportLogs } from "@/lib/log";
 import { discardPendingWrites } from "@/lib/persistStorage";
+import { clearVectors } from "@/lib/embeddings";
+import { invoke, isDesktop } from "@/lib/platform";
 import { useGaps } from "@/stores/gaps";
 import { useConversations } from "@/stores/conversations";
 import { useRuns } from "@/stores/runs";
@@ -25,9 +27,19 @@ export function DataSection() {
     // clear() rather than removing the forge.* keys one by one: this is the
     // button people press to leave nothing behind, and a per-key sweep would
     // quietly spare the API key if a future key ever escapes the prefix.
-    discardPendingWrites();
-    localStorage.clear();
-    location.reload();
+    if (useRuns.getState().runs.some((r) => r.status === "running")) {
+      setNotice("Stop active runs before clearing local data.");
+      return;
+    }
+    try {
+      await clearVectors();
+      if (isDesktop()) await invoke("record_clear_all");
+      localStorage.clear();
+      discardPendingWrites();
+      location.reload();
+    } catch (error) {
+      setNotice("Could not clear all local data. " + errorMessage(error));
+    }
   };
 
   const exportBackup = async () => {
@@ -76,7 +88,7 @@ export function DataSection() {
     <Card>
       <CardHeader
         title="Data & backup"
-        hint="Back up everything to a file, or restore from one. Credentials are excluded."
+        hint="Back up settings, packs and conversations. Connection credentials are excluded. Chats and tool outputs can contain sensitive information."
       />
       <DataStats />
       <div className="mt-4 flex flex-wrap gap-2">

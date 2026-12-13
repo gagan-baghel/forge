@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compressHistory, TOOL_STUB_CHARS, KEEP_RECENT, type Piece } from "@/lib/compress";
 import { parseRecordHref, isRecordHref, recordHref } from "@/lib/recordLink";
-import { windowHistory } from "@/lib/agentRun";
+import { apiHistory } from "@/lib/harness/context";
 import type { ChatMessage } from "@/types/domain";
 
 describe("record:// links", () => {
@@ -77,14 +77,6 @@ describe("compression leaves a short conversation byte-identical", () => {
       { id: "m2", role: "assistant", content: "hello", createdAt: 2 },
       { id: "m3", role: "user", content: "again", createdAt: 3 },
     ];
-    const windowed = windowHistory(h);
-    const pieces: Piece[] = windowed.map((m) => ({
-      role: m.role as "user" | "assistant",
-      text: m.content,
-      recordId: m.id,
-    }));
-    const out = compressHistory(pieces, 40_000);
-    expect(out.untouched).toBe(true);
-    expect(out.pieces.map((p) => [p.role, p.text])).toEqual(windowed.map((m) => [m.role, m.content]));
+    expect(apiHistory(h, "self")).toEqual(h.map(({ role, content }) => ({ role, content })));
   });
 });

@@ -78,9 +78,19 @@ export function App() {
   // Background services: routine scheduler + live channel message handler.
   useEffect(() => {
     if (!onboarded) return;
-    const stop = startScheduler();
-    void initChannelListener().then(resumeChannels);
-    return stop;
+    let mounted = true;
+    let stop: (() => void) | undefined;
+    // An immediately due routine should see its paired phone on the first tick.
+    void initChannelListener()
+      .then(() => (mounted ? resumeChannels() : undefined))
+      .catch((error) => console.error("Could not start phone access", error))
+      .finally(() => {
+        if (mounted) stop = startScheduler();
+      });
+    return () => {
+      mounted = false;
+      stop?.();
+    };
   }, [onboarded]);
 
   // Looks for a newer signed release; the sidebar offers it when there is one.

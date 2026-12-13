@@ -50,6 +50,14 @@ export const useRuns = create<RunStore>()(
       name: "forge.runs",
       storage: deferredStorage(),
       version: 2,
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        state.runs = state.runs.map((run) =>
+          run.status === "running"
+            ? { ...run, status: "cancelled", endedAt: Date.now(), summary: "Interrupted when Forge closed." }
+            : run,
+        );
+      },
       // v1: runs written before cost accounting have no costUsd. Left undefined
       // it crashes fmtUsd in the Runs table and turns every spend total into
       // NaN. v2 added model/runtime/errorKind, which are optional and so need

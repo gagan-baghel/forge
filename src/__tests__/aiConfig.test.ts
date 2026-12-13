@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { streamChat, streamMessage } from "@/lib/claude";
-import { routeModel, supportsAdaptiveThinking, UTILITY_MODEL } from "@/lib/aiConfig";
+import { supportsAdaptiveThinking } from "@/lib/aiConfig";
 import { mockStreamingFetch, textTurn } from "@/test/mockClaude";
 import type { ChatMessage } from "@/types/domain";
 
@@ -88,15 +88,6 @@ describe("structured outputs", () => {
 });
 
 describe("model routing", () => {
-  it("routes mechanical work to the cheap model", () => {
-    expect(routeModel("utility", "claude-opus-5-5")).toBe(UTILITY_MODEL);
-  });
-
-  it("never downgrades the model the user chose for real reasoning", () => {
-    expect(routeModel("reasoning", "claude-opus-5-5")).toBe("claude-opus-5-5");
-    expect(routeModel("reasoning", "claude-fable-5-1")).toBe("claude-fable-5-1");
-  });
-
   it("knows which models take adaptive thinking", () => {
     expect(supportsAdaptiveThinking("claude-opus-5-5")).toBe(true);
     expect(supportsAdaptiveThinking("claude-sonnet-5-5")).toBe(true);

@@ -104,8 +104,10 @@ function finishBlock(blk: StreamBlock) {
   try {
     blk.input = blk._partialJson ? JSON.parse(blk._partialJson) : {};
   } catch {
-    blk.input = {};
+    throw new Error("Tool input was not valid JSON.");
   }
+  if (!blk.input || typeof blk.input !== "object" || Array.isArray(blk.input))
+    throw new Error("Tool input did not contain an object.");
   delete blk._partialJson;
 }
 
@@ -137,7 +139,7 @@ export async function streamMessage(req: MessageRequest, cb: StreamCallbacks): P
   // back verbatim. Only `_partialJson` is ours, and it is removed on stop.
   const blocks: Record<number, StreamBlock> = {};
 
-  for await (const json of sseEvents(res.body!)) {
+  for await (const json of sseEvents(res.body!, cb.signal)) {
     const index = json.index ?? -1;
     switch (json.type) {
       case "message_start":
@@ -181,6 +183,7 @@ export async function streamMessage(req: MessageRequest, cb: StreamCallbacks): P
     .sort((a, b) => a - b)
     .map((i) => blocks[i] as unknown as ApiContent);
 
+  if (Object.values(blocks).some((b) => "_partialJson" in b)) throw new Error("Incomplete tool input.");
   const toolUses: ToolUse[] = content
     .filter((c): c is Extract<ApiContent, { type: "tool_use" }> => c.type === "tool_use")
     .map((c) => ({ id: c.id, name: c.name, input: (c.input ?? {}) as Record<string, unknown> }));
@@ -216,7 +219,7 @@ export async function streamChat(
   let inputTokens = 0;
   let outputTokens = 0;
 
-  for await (const json of sseEvents(res.body!)) {
+  for await (const json of sseEvents(res.body!, cb.signal)) {
     switch (json.type) {
       case "message_start":
         inputTokens = json.message?.usage?.input_tokens ?? inputTokens;

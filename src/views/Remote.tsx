@@ -9,7 +9,7 @@ import { useGaps } from "@/stores/gaps";
 import { useSettings } from "@/stores/settings";
 import { useChannelRuntime, channelKey, type RemoteActivity } from "@/stores/channelRuntime";
 import { answerApproval, hostChannels, isPack, syncKeepAwake, type Host } from "@/lib/channelRuntime";
-import { invoke, isDesktop } from "@/lib/platform";
+import { isDesktop } from "@/lib/platform";
 import { relativeTime } from "@/lib/format";
 
 /**
@@ -185,7 +185,7 @@ const PANES = {
 
 function Permissions() {
   const open = (pane: keyof typeof PANES) =>
-    void invoke("shell_exec", { command: `open "${PANES[pane]}"` }).catch(() => {});
+    void import("@tauri-apps/plugin-opener").then(({ openUrl }) => openUrl(PANES[pane]));
   return (
     <div className="space-y-2 border-t border-border pt-4">
       <div className="text-xs text-ink-3">To see the screen and click or type, macOS needs to allow Forge once:</div>

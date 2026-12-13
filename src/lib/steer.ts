@@ -10,19 +10,14 @@
  * once must not see each other's notes. Delivery is one-shot because a steer
  * that repeats every step would keep re-waking a stale instruction.
  *
- * A steer that arrives after the turn has finished is NOT lost: `drain()` keeps
- * it, and the caller sends it as its own message (see `pendingAfter`).
+ * The chat hook sends notes left after the final request as a follow-up.
  */
 
 export interface SteerQueue {
   /** Queue a line for the running turn. Returns false when the turn never took it. */
-  push(text: string): void;
+  push(text: string): boolean;
   /** Take every undelivered note, leaving the queue empty. */
   drain(): string[];
-  /** How many notes the turn delivered. */
-  readonly delivered: number;
-  /** Notes still waiting (typed after the last model call). */
-  pending(): string[];
 }
 
 /** Cap on queued notes: steering is a correction, not a second conversation. */
@@ -32,24 +27,19 @@ export const MAX_STEER_CHARS = 2_000;
 
 export function createSteerQueue(): SteerQueue {
   let queued: string[] = [];
-  let delivered = 0;
   return {
     push(text: string) {
       const t = text.trim();
-      if (!t || queued.length >= MAX_STEERS) return;
-      queued.push(t.length > MAX_STEER_CHARS ? `${t.slice(0, MAX_STEER_CHARS - 1)}…` : t);
+      if (!t || queued.length >= MAX_STEERS) return false;
+      queued.push(
+        t.length > MAX_STEER_CHARS ? t.slice(0, MAX_STEER_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "") + "…" : t,
+      );
+      return true;
     },
     drain() {
       const out = queued;
       queued = [];
-      delivered += out.length;
       return out;
-    },
-    get delivered() {
-      return delivered;
-    },
-    pending() {
-      return queued.slice();
     },
   };
 }

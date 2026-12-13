@@ -91,6 +91,7 @@ export const useGaps = create<GapStore>()(
         const id = nanoid(10);
         const gap: Gap = {
           ...base,
+          mcpServers: base.mcpServers?.map((s) => ({ ...s, enabled: false })),
           id,
           source: "marketplace",
           installed: true,
@@ -133,6 +134,8 @@ export const useGaps = create<GapStore>()(
           systemPrompt: input.systemPrompt ?? "You are a helpful assistant.",
           model: input.model ?? "claude-opus-5-5",
           ...(input.execution === "restricted" ? { execution: "restricted" as const } : {}),
+          runtime: input.runtime,
+          reviewMemory: input.reviewMemory,
           temperature: input.temperature ?? 0.7,
           maxTokens: input.maxTokens ?? 2048,
           status: input.status ?? "active",

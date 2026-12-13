@@ -65,11 +65,12 @@ pub struct RecordDb(Mutex<Connection>);
 impl RecordDb {
     fn open_at(path: &Path) -> Result<Self, String> {
         if let Some(dir) = path.parent() {
+            let new_dir = !dir.exists();
             fs::create_dir_all(dir).map_err(|e| format!("can't create the record folder: {e}"))?;
             #[cfg(unix)]
-            {
+            if new_dir {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
             }
         }
         let conn = Connection::open(path).map_err(|e| format!("can't open the record: {e}"))?;
@@ -119,16 +120,20 @@ pub fn put(db: &RecordDb, conversation: &str, key: &str, kind: &str, text: &str)
     let id = piece_id(key);
     let mut conn = db.conn();
     let tx = conn.transaction().map_err(|e| format!("can't write the record: {e}"))?;
-    tx.execute(
-        "INSERT OR IGNORE INTO pieces (conversation, id, kind, bytes, text, written)
+    let added = tx
+        .execute(
+            "INSERT OR IGNORE INTO pieces (conversation, id, kind, bytes, text, written)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![conversation, id, kind, text.len() as i64, text, now()],
-    )
-    .map_err(|e| format!("can't write the record: {e}"))?;
+            params![conversation, id, kind, text.len() as i64, text, now()],
+        )
+        .map_err(|e| format!("can't write the record: {e}"))?;
+    if added == 0 {
+        return Ok(id);
+    }
     // Drop this conversation's oldest pieces past the cap, in the same commit.
     tx.execute(
-        "DELETE FROM pieces WHERE conversation = ?1 AND id NOT IN (
-           SELECT id FROM pieces WHERE conversation = ?1 ORDER BY written DESC, rowid DESC LIMIT ?2
+        "DELETE FROM pieces WHERE rowid IN (
+           SELECT rowid FROM pieces WHERE conversation = ?1 ORDER BY written DESC, rowid DESC LIMIT -1 OFFSET ?2
          )",
         params![conversation, MAX_PIECES_PER_CONVERSATION],
     )
@@ -198,7 +203,6 @@ fn root<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String>
         .path()
         .app_data_dir()
         .map_err(|e| format!("no app data folder: {e}"))?;
-    fs::create_dir_all(&dir).map_err(|e| format!("can't create the app data folder: {e}"))?;
     Ok(dir.join("record.sqlite3"))
 }
 
@@ -238,6 +242,19 @@ pub fn record_get<R: tauri::Runtime>(
 #[tauri::command]
 pub fn record_clear<R: tauri::Runtime>(app: tauri::AppHandle<R>, conversation: String) -> Result<(), String> {
     clear(db(&app)?, &conversation)
+}
+
+fn clear_all(db: &RecordDb) -> Result<(), String> {
+    let mut conn = db.conn();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute_batch("DELETE FROM pieces; DELETE FROM trim_steps;")
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn record_clear_all<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+    clear_all(db(&app)?)
 }
 
 /// Note a step whose history was shortened to fit its budget.
@@ -341,6 +358,27 @@ mod tests {
         assert!(get(&db, conv, &id).unwrap().is_none());
         drop(db);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reset_clears_pieces_and_trim_notes_across_chats() {
+        let (path, db) = temp_db("reset");
+        for chat in ["a", "b"] {
+            put(&db, chat, "m", "user", "message").unwrap();
+            note_trim(&db, chat, 1, 1, 90, 10).unwrap();
+        }
+        clear_all(&db).unwrap();
+        let count: i64 = db
+            .conn()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM pieces)+(SELECT COUNT(*) FROM trim_steps)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        drop(db);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

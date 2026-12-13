@@ -18,24 +18,30 @@ import { errorMessage } from "../runError";
 import { useGaps } from "@/stores/gaps";
 import { useSettings } from "@/stores/settings";
 import { channelKey } from "@/stores/channelRuntime";
-import { remoteApprove, settleWhere } from "./approvals";
+import { remoteApprove, revokeChannel } from "./approvals";
 import { handleInbound } from "./inbound";
 import { hostChannels, quiet, rt, type Host, type InboundMessage } from "./send";
 import { logger } from "../log";
 
 export { sendText, discordSend, isPack, hostChannels, type Host, type InboundMessage } from "./send";
-export { remoteApprove, answerApproval, TRUST_MS, REMOTE_APPROVAL_TIMEOUT_MS } from "./approvals";
+export { remoteApprove, revokeChannel, answerApproval, TRUST_MS, REMOTE_APPROVAL_TIMEOUT_MS } from "./approvals";
 export { startPairing, cancelPairing, checkPairCode, removeOwner, PAIR_TTL_MS, MAX_PAIR_ATTEMPTS } from "./pairing";
 export { handleInbound } from "./inbound";
 
 const isBotKind = (kind: Channel["kind"]): kind is "telegram" | "discord" => kind === "telegram" || kind === "discord";
 
-let listening = false;
+let listening: Promise<void> | undefined;
 
 /** Install the global inbound-message handler exactly once. */
 export async function initChannelListener(): Promise<void> {
-  if (listening || !isDesktop()) return;
-  listening = true;
+  if (!isDesktop()) return;
+  return (listening ??= installListener().catch((error) => {
+    listening = undefined;
+    throw error;
+  }));
+}
+
+async function installListener() {
   setRemoteApprover(remoteApprove);
   setApprovalRecipient((agentId) => {
     const found = useGaps.getState().findAgent(agentId);
@@ -46,12 +52,12 @@ export async function initChannelListener(): Promise<void> {
       )
     );
   });
-  useGaps.subscribe(stopOrphans);
   const { listen } = await import("@tauri-apps/api/event");
   await listen<InboundMessage>("channel://message", (e) => {
     // An inbound message must never take the listener down.
     handleInbound(e.payload).catch((error) => logger("channels").error("inbound message failed", { error }));
   });
+  useGaps.subscribe(stopOrphans);
 }
 
 /**
@@ -69,7 +75,7 @@ export function stopOrphans(): void {
   const orphans = running.map(([key]) => key).filter((key) => !known.has(key));
   for (const key of orphans) {
     quiet(invoke("channel_stop", { channelId: key }));
-    settleWhere((ref) => ref.key === key, "no");
+    revokeChannel(key);
     rt().setRunning(key, false);
     rt().log(key, "system", "Stopped: its agent or pack was removed");
   }
@@ -114,7 +120,7 @@ export async function startChannel(host: Host, channel: Channel): Promise<void> 
 export async function stopChannel(host: Host, channel: Channel): Promise<void> {
   const key = channelKey(host.id, channel.id);
   quiet(invoke("channel_stop", { channelId: key }));
-  settleWhere((ref) => ref.key === key, "no");
+  revokeChannel(key);
   rt().setRunning(key, false);
   rt().log(key, "system", `${host.name} stopped on ${channel.kind}`);
   useGaps.getState().upsertChannel(host.id, { ...channel, status: "inactive" });

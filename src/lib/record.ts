@@ -107,13 +107,19 @@ function messageText(message: ApiMessage): string {
  */
 export async function recordRequest(
   conversation: string,
-  turn: number,
+  turn: number | string,
   messages: ApiMessage[],
   offset = 0,
+  toolsRecorded = false,
 ): Promise<number> {
   if (!isDesktop()) return offset;
   let done = offset;
   for (let i = offset; i < messages.length; i++) {
+    const content = messages[i].content;
+    if (toolsRecorded && Array.isArray(content) && content.every((b) => b.type === "tool_result")) {
+      done = i + 1;
+      continue;
+    }
     const kind = messages[i].role === "assistant" ? "assistant" : "user";
     await recordPiece(conversation, `${conversation}/${turn}/${i}`, kind, messageText(messages[i]));
     done = i + 1;

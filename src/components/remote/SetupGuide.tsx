@@ -61,8 +61,8 @@ export function SetupGuide({ kind }: { kind: ChannelKind }) {
             </Step>
             <Step n={5}>
               Paste both here, <strong className="text-ink">Connect &amp; start</strong>, then pair: post the{" "}
-              <code className="font-mono">/pair</code> code in that channel. Approvals are answered by replying yes,
-              trust or no.
+              <code className="font-mono">/pair</code> code in that channel. Turn on Remote control to approve actions
+              here. Reply with <code>approve ID</code> or <code>deny ID</code> using the ID in the request.
             </Step>
           </>
         )}

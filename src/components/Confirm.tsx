@@ -26,6 +26,7 @@ export interface ConfirmOptions {
    * wait indefinitely.
    */
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 type Pending =
@@ -74,7 +75,14 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (pending?.kind !== "confirm" || !pending.opts.timeoutMs) return;
     const timer = setTimeout(() => close("timeout"), pending.opts.timeoutMs);
-    return () => clearTimeout(timer);
+    const signal = pending.opts.signal;
+    const cancel = () => close("denied");
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+    return () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+    };
   }, [pending, close]);
 
   // Let the agent tool layer reach this dialog; it lives outside React.

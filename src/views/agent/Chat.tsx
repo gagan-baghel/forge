@@ -62,7 +62,7 @@ export function Chat(
     [conversations, ownerId, gap],
   );
 
-  const { send, stop, steer, streaming } = useChat(target, convId);
+  const { send, stop, steer, streaming, runningElsewhere } = useChat(target, convId);
   const [draft, setDraft] = useState("");
   const [action, setAction] = useState<"menu" | "document" | "memory" | "routine" | null>(null);
   const [saved, setSaved] = useState("");
@@ -146,7 +146,7 @@ export function Chat(
 
   // A reply still running in this chat — maybe started before you navigated
   // away and back — must finish first, or two replies interleave in one thread.
-  const busy = streaming || !!pending;
+  const busy = streaming || runningElsewhere || !!pending;
   // A pack with no agents has nobody to answer.
   const nobody = !!gap && !agent;
   const switchChat = (id: string) => {
@@ -160,7 +160,7 @@ export function Chat(
     setAwayFromBottom(false);
   };
   const submit = () => {
-    if (!draft.trim() || nobody) return;
+    if (!draft.trim() || nobody || runningElsewhere) return;
     // Mid-turn, this line goes to the running agent rather than starting a new
     // turn: a correction at the next model call, not a second conversation.
     if (busy) {
@@ -170,7 +170,7 @@ export function Chat(
         return;
       }
       // `/btw` must not interrupt: hold it and send it when the turn settles.
-      if (/^\/btw\b/i.test(draft.trim())) {
+      if (/^\/btw\s+\S/i.test(draft.trim()) && !afterTurnRef.current) {
         // The conversation already exists while a turn is running, so `convId`
         // is set here; nothing is created or stored from the effect below.
         afterTurnRef.current = {
@@ -380,7 +380,7 @@ export function Chat(
                           ))}
                         </details>
                       )}
-                      {m.content && <Markdown content={m.content} />}
+                      {m.content && <Markdown content={m.content} conversationId={convId} />}
                       {m.pending && <LiveStatus calls={m.toolCalls} since={m.createdAt} writing={!!m.content} />}
                       {m.error && (
                         <div className="mt-2 space-y-2 rounded-xl border border-warn/25 bg-warn/5 p-3">
@@ -493,6 +493,11 @@ export function Chat(
                   }
                 }}
               />
+              {streaming && draft.trim() && (
+                <button className="btn-primary h-8 w-8 px-0" onClick={submit} aria-label="Send while running">
+                  <Icon name="send" size={14} />
+                </button>
+              )}
               {streaming ? (
                 <button className="btn-outline h-8 w-8 px-0 text-danger" onClick={stop} title="Stop" aria-label="Stop">
                   <Icon name="stop" size={14} />
@@ -509,6 +514,7 @@ export function Chat(
                 </button>
               )}
             </div>
+            {runningElsewhere && <p role="status">Finish or stop the running reply in your other chat first.</p>}
             {saved && (
               <p role="status" className="mt-2 px-1 text-xs text-success">
                 {saved}

@@ -93,6 +93,7 @@ export interface MessageResult {
 
 /** One decoded server-sent event. Only the fields Forge reads are named. */
 export interface SseEvent {
+  error?: { message?: string };
   type: string;
   index?: number;
   message?: { usage?: { input_tokens?: number }; container?: { id?: string } };

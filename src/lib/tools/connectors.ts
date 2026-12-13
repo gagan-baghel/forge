@@ -7,7 +7,7 @@ import type { Agent, Connector } from "@/types/domain";
 import { httpFetch } from "../http";
 import { errorMessage } from "../runError";
 import { RESPONSE_LIMIT } from "./shared";
-import type { ClientTool } from "./types";
+import type { ClientTool, ToolContext } from "./types";
 
 type ConnectorTool = (token: string) => ClientTool;
 
@@ -17,6 +17,10 @@ const notionHeaders = (token: string) => ({
   "Notion-Version": "2022-06-28",
   "Content-Type": "application/json",
 });
+
+function prompt(ctx: ToolContext, title: string, body: string) {
+  return { title, body, turn: ctx.turn, channel: ctx.channel, agentId: ctx.agent.id, signal: ctx.signal };
+}
 
 const github: ConnectorTool = (token) => ({
   def: {
@@ -32,9 +36,13 @@ const github: ConnectorTool = (token) => ({
       required: ["path"],
     },
   },
-  run: async (input) => {
+  run: async (input, ctx) => {
+    if (typeof input.path !== "string" || !input.path.startsWith("/")) return "Error: Expected a GitHub API path.";
+    const method = String(input.method ?? "GET").toUpperCase();
     const r = await httpFetch({
-      method: (input.method as string | undefined) ?? "GET",
+      method,
+      followRedirects: false,
+      prompt: prompt(ctx, "Allow GitHub request?", method + " " + input.path + "\n" + String(input.body ?? "")),
       url: `https://api.github.com${String(input.path)}`,
       headers: { ...GITHUB_HEADERS, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: input.body as string | undefined,
@@ -53,10 +61,12 @@ const slack: ConnectorTool = (token) => ({
       required: ["channel", "text"],
     },
   },
-  run: async (input) => {
+  run: async (input, ctx) => {
     const r = await httpFetch({
       method: "POST",
       url: "https://slack.com/api/chat.postMessage",
+      followRedirects: false,
+      prompt: prompt(ctx, "Post this message to Slack?", String(input.channel) + "\n" + String(input.text)),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({ channel: input.channel, text: input.text }),
     });
@@ -70,11 +80,13 @@ const notion: ConnectorTool = (token) => ({
     description: "Search Notion pages and databases using the connected integration token.",
     input_schema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
   },
-  run: async (input) => {
+  run: async (input, ctx) => {
     const r = await httpFetch({
       method: "POST",
       url: "https://api.notion.com/v1/search",
       headers: notionHeaders(token),
+      prompt: prompt(ctx, "Search Notion?", String(input.query)),
+      followRedirects: false,
       body: JSON.stringify({ query: input.query }),
     });
     return r.body.slice(0, RESPONSE_LIMIT);
@@ -121,6 +133,8 @@ export const CONNECTORS: ConnectorSpec[] = [
       const r = await httpFetch({
         method: "POST",
         url: "https://slack.com/api/auth.test",
+        followRedirects: false,
+        prompt: { title: "Verify Slack connection?", body: "Send the token to Slack to verify the account." },
         headers: { Authorization: `Bearer ${token}` },
       });
       return slackOk(r.body) ? null : "Slack rejected the token.";
@@ -135,6 +149,8 @@ export const CONNECTORS: ConnectorSpec[] = [
       const r = await httpFetch({
         method: "POST",
         url: "https://api.notion.com/v1/search",
+        followRedirects: false,
+        prompt: { title: "Verify Notion connection?", body: "Check search access with the Notion API." },
         headers: notionHeaders(token),
         body: "{}",
       });

@@ -44,6 +44,13 @@ pub fn claude_code_run(
     bridge_tools: Option<Vec<serde_json::Value>>,
     approvals: Option<bool>,
 ) -> Result<(), String> {
+    if run_id.len() != 10
+        || !run_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err("Invalid conversation run ID.".into());
+    }
     let bin = find_claude().ok_or_else(|| "Claude Code CLI not found on this machine.".to_string())?;
 
     let mut cmd = Command::new(&bin);
@@ -64,6 +71,11 @@ pub fn claude_code_run(
     }
 
     let bridge = app.state::<BridgeState>();
+    if !bridge.available()
+        && (approvals.unwrap_or(false) || bridge_tools.as_ref().is_some_and(|tools| !tools.is_empty()))
+    {
+        return Err("Forge tool bridge is unavailable. Restart Forge and try again.".into());
+    }
     let mcp_config = mount_bridge(
         &mut cmd,
         &bridge,
@@ -72,7 +84,8 @@ pub fn claude_code_run(
         bridge_tools,
         approvals.unwrap_or(false),
     );
-    let mcp_config_path = write_mcp_config(&mut cmd, &run_id, mcp_config)?;
+    let mcp_config_path =
+        write_mcp_config(&mut cmd, &run_id, mcp_config).inspect_err(|_| bridge.unregister(&run_id))?;
     session_args(&mut cmd, &resume, &system, &model);
     cmd.arg("--output-format")
         .arg("stream-json")
@@ -90,6 +103,9 @@ pub fn claude_code_run(
 
     let mut child = cmd.spawn().map_err(|e| {
         bridge.unregister(&run_id);
+        if let Some(path) = &mcp_config_path {
+            let _ = std::fs::remove_file(path);
+        }
         format!("Failed to start claude: {e}")
     })?;
     let Some(stdout) = child.stdout.take() else {
@@ -121,16 +137,18 @@ pub fn claude_code_run(
                 let _ = app.emit(EVENT, event);
             }
         }
-        if stream.error.is_none() && !stream.has_text() {
-            stream.error = reap_child(&app, &run_id, stderr_thread);
-        } else {
-            let _ = reap_child(&app, &run_id, stderr_thread);
-        }
+        let exit_error = reap_child(&app, &run_id, stderr_thread);
         if watchdog.finish() && stream.error.is_none() {
             stream.error = Some(format!(
                 "Claude Code sent nothing for {}s and was stopped.",
                 IDLE_TIMEOUT.as_secs()
             ));
+        }
+        if stream.error.is_none() {
+            stream.error = exit_error;
+        }
+        if stream.error.is_none() && !stream.has_text() {
+            stream.error = Some("Claude Code ended without a reply.".into());
         }
         app.state::<BridgeState>().unregister(&run_id);
         // The CLI has read the per-run MCP config by now; don't litter the temp dir.
@@ -165,6 +183,7 @@ fn mount_bridge(
         .unwrap_or_else(|| serde_json::json!({ "mcpServers": {} }));
     cfg["mcpServers"]["forge"] = entry;
     // Forge's tools gate themselves; don't make the CLI ask again.
+    cmd.env("MCP_TOOL_TIMEOUT", "1200000");
     cmd.arg("--allowedTools").arg("mcp__forge");
     if approvals {
         cmd.arg("--permission-prompt-tool")
@@ -180,11 +199,20 @@ fn write_mcp_config(cmd: &mut Command, run_id: &str, cfg: Option<String>) -> Res
         return Ok(None);
     };
     let path = std::env::temp_dir().join(format!("forge-mcp-{run_id}.json"));
-    std::fs::write(&path, cfg).map_err(|e| format!("Failed to write MCP config: {e}"))?;
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&path)
+        .map_err(|e| format!("Failed to create MCP config: {e}"))?;
+    if let Err(e) = file.write_all(cfg.as_bytes()) {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("Failed to write MCP config: {e}"));
     }
     cmd.arg("--mcp-config").arg(&path);
     Ok(Some(path))
@@ -257,6 +285,14 @@ impl Watchdog {
             std::thread::sleep(WATCHDOG_TICK);
             if fin.load(Ordering::Relaxed) {
                 return;
+            }
+            // A human can take up to ten minutes to answer on the phone.
+            // Bridge calls have their own deadline and are scoped to one run.
+            if app.state::<BridgeState>().waiting(&run_id) {
+                if let Ok(mut t) = last.lock() {
+                    *t = Instant::now();
+                }
+                continue;
             }
             if last.lock().map(|t| t.elapsed()).unwrap_or_default() > IDLE_TIMEOUT {
                 timed.store(true, Ordering::Relaxed);

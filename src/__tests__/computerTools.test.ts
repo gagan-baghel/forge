@@ -13,7 +13,11 @@ function asDesktop() {
 }
 
 // Hoisted by vitest anyway; written at the top level so it reads in the order it runs.
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({ stdout: "hi", stderr: "", code: 0 })) }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (cmd: string) =>
+    cmd === "approval_token" ? "test-token" : { stdout: "hi", stderr: "", code: 0 },
+  ),
+}));
 
 beforeEach(() => {
   asDesktop();
@@ -55,12 +59,13 @@ describe("computer skill tools", () => {
   });
 
   it("does not run the command when the user denies it", async () => {
-    const invoked = vi.fn();
+    const { invoke } = await import("@tauri-apps/api/core");
+    vi.mocked(invoke).mockClear();
     setApprover(async () => "denied");
     const { executors } = buildTools(agent);
     const out = await executors.run_shell({ command: "echo hi" }, { agent });
     expect(out).toMatch(/denied/i);
-    expect(invoked).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("shows the user the command and cwd before running it", async () => {
@@ -124,6 +129,7 @@ describe("computer tools under /stop and loose model input", () => {
     let release!: () => void;
     (invoke as any).mockImplementation(async (cmd: string) => {
       calls.push(cmd);
+      if (cmd === "approval_token") return "test-token";
       if (cmd === "shell_exec") await new Promise<void>((r) => (release = r));
       return { stdout: "", stderr: "", code: 143 };
     });

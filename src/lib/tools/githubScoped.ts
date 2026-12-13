@@ -1,8 +1,7 @@
 import { useGitHubPermissions, type GitHubGrant } from "@/stores/githubPermissions";
 import { useGaps } from "@/stores/gaps";
 import { channelKey } from "@/stores/channelRuntime";
-import { approve } from "../approval";
-import { httpFetch } from "../http";
+import { httpFetch, HttpApprovalError, type HttpPrompt } from "../http";
 import type { ClientTool, ToolContext, ToolInput } from "./types";
 
 const REPOSITORY = /^[\w-]+\/[\w.-]+$/;
@@ -30,9 +29,9 @@ type GitHubRoute =
   | { kind: "repository" }
   | { kind: "ref"; branch: string }
   | { kind: "compare"; head: string }
-  | { kind: "draft"; head: string; title: string; body: string };
+  | { kind: "draft"; head: string; title: string; body: string; prompt: HttpPrompt };
 
-async function github(grant: GitHubGrant, route: GitHubRoute): Promise<unknown> {
+async function github(grant: GitHubGrant, route: GitHubRoute, signal?: AbortSignal): Promise<unknown> {
   if (!validRepository(grant.repository) || !validBranch(grant.base) || !grant.token) {
     throw new Error("Configure the assistant’s GitHub permission first.");
   }
@@ -48,6 +47,8 @@ async function github(grant: GitHubGrant, route: GitHubRoute): Promise<unknown> 
   const result = await httpFetch({
     url: `https://api.github.com${path}`,
     followRedirects: false,
+    signal,
+    prompt: route.kind === "draft" ? route.prompt : undefined,
     method: route.kind === "draft" ? "POST" : "GET",
     headers: {
       Accept: "application/vnd.github+json",
@@ -196,26 +197,24 @@ export function scopedGitHubTools(agentId: string): ClientTool[] {
       const commits = () => Promise.all([branchCommit(grant, head), branchCommit(grant, grant.base)]);
       const [source, base] = await commits();
       if (!authorized(agentId, ctx, grant, true)) return "Error: Opening draft pull requests is not allowed.";
-      const approved = await approve({
+      const prompt: HttpPrompt = {
         title: "Open this draft pull request?",
         body: `Repository: ${grant.repository}\nFrom: ${head} (${source})\nInto: ${grant.base} (${base})\n\nTitle: ${title}\n\nDescription:\n${body || "(empty)"}`,
         channel: ctx.channel,
         agentId,
         turn: ctx.turn,
         fresh: true,
+        signal: ctx.signal,
         allowPairedChat: true,
         confirmLabel: "Open draft PR",
-      });
-      if (approved !== "ok")
-        return `Error: The approval ${approved === "timeout" ? "expired" : "was denied"}. No pull request was opened.`;
-      if (!authorized(agentId, ctx, grant, true)) return "Error: Permission changed or the request was stopped.";
-      const [currentSource, currentBase] = await commits();
-      if (currentSource !== source || currentBase !== base || !authorized(agentId, ctx, grant, true)) {
-        return "Error: A branch or permission changed after approval. Ask the user to review a new request.";
-      }
-
+        revalidate: async () => {
+          if (!authorized(agentId, ctx, grant, true)) return false;
+          const [currentSource, currentBase] = await commits();
+          return currentSource === source && currentBase === base && authorized(agentId, ctx, grant, true);
+        },
+      };
       try {
-        const result = (await github(grant, { kind: "draft", head, title, body })) as {
+        const result = (await github(grant, { kind: "draft", head, title, body, prompt }, ctx.signal)) as {
           number?: number;
           head?: { sha?: string };
           draft?: boolean;
@@ -230,7 +229,8 @@ export function scopedGitHubTools(agentId: string): ClientTool[] {
         }
         const url = `https://github.com/${grant.repository}/pull/${result.number}`;
         return `Draft pull request created: ${url}${result.head?.sha === source ? "" : "\nThe source branch moved while GitHub opened it. Review the current PR diff."}`;
-      } catch {
+      } catch (error) {
+        if (error instanceof HttpApprovalError) return "Error: " + error.message;
         return "Error: GitHub did not confirm the draft pull request. Check the repository before retrying.";
       }
     },

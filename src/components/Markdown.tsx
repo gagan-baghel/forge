@@ -1,8 +1,8 @@
 import { memo, useState, type ComponentProps } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openExternal } from "@/lib/platform";
-import { isRecordHref } from "@/lib/recordLink";
+import { isRecordHref, parseRecordHref } from "@/lib/recordLink";
 import { RecordViewer } from "./RecordViewer";
 
 /**
@@ -26,19 +26,6 @@ const components: Components = {
   blockquote: (props) => <blockquote className="my-2 border-l-2 border-border-strong pl-3 text-ink-2" {...props} />,
   strong: (props) => <strong className="font-semibold text-ink" {...props} />,
   del: (props) => <del className="text-ink-3" {...props} />,
-  a: ({ href = "", children }) => (
-    <a
-      href={href}
-      title={href}
-      className="text-brand-2 underline decoration-brand-2/40 underline-offset-2 hover:decoration-brand-2"
-      onClick={(e) => {
-        e.preventDefault();
-        void openExternal(href);
-      }}
-    >
-      {children}
-    </a>
-  ),
   // Wide tables scroll sideways inside the message instead of stretching it.
   table: (props) => (
     <div className="my-3 overflow-x-auto rounded-md border border-border">
@@ -77,7 +64,13 @@ const components: Components = {
   },
 };
 
-export const Markdown = memo(function Markdown({ content }: { content: string }) {
+export const Markdown = memo(function Markdown({
+  content,
+  conversationId,
+}: {
+  content: string;
+  conversationId?: string;
+}) {
   // A compressed reply points at a full tool result by `record://<conv>/<id>`;
   // that opens in-app. Everything else still goes to the browser.
   const [record, setRecord] = useState<string | null>(null);
@@ -100,7 +93,16 @@ export const Markdown = memo(function Markdown({ content }: { content: string })
   };
   return (
     <div className="text-[15px] leading-relaxed break-words [&>*:first-child]:mt-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={linked}>
+      <ReactMarkdown
+        urlTransform={(url, key) => {
+          const record = key === "href" && parseRecordHref(url);
+          return record && record.conversation === conversationId && /^rec-[a-f0-9]{16}$/.test(record.id)
+            ? url
+            : defaultUrlTransform(url);
+        }}
+        remarkPlugins={[remarkGfm]}
+        components={linked}
+      >
         {content}
       </ReactMarkdown>
       {/* key remounts the viewer per record, so it never shows stale text. */}

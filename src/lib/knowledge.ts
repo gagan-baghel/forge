@@ -40,7 +40,16 @@ function chunk(text: string, size = 600): string[] {
       out.push(buf.trim());
       buf = "";
     }
-    buf += p + "\n\n";
+    // A PDF or a minified document may have no paragraph breaks at all.
+    let start = 0;
+    while (p.length - start > size) {
+      let end = p.lastIndexOf(" ", start + size);
+      if (end <= start + size / 2) end = start + size;
+      if (/[\uD800-\uDBFF]/.test(p[end - 1])) end--;
+      out.push(p.slice(start, end).trim());
+      start = end;
+    }
+    buf += p.slice(start).trim() + "\n\n";
   }
   if (buf.trim()) out.push(buf.trim());
   return out;
