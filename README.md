@@ -1,5 +1,7 @@
 # Forge
 
+> **Forge continues as [Pebble Agents](https://github.com/pebble-agents/pebble-agents).** This repository keeps the original Forge code, up to version 1.0.13. New work, issues and contributions happen there.
+
 [![CI](https://github.com/gagan-baghel/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/gagan-baghel/forge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
